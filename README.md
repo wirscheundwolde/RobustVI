@@ -98,9 +98,32 @@ whose zero-reward self-loops create end components:
 lake build ervi && .lake/build/bin/ervi
 ```
 
+### Storm models
+
+`ervi FILE.drn (reach|reward) LABEL [1/ε]` reads an interval MDP in Storm's DRN format
+(`Impl/Drn.lean`) and computes the robust `Pmax=? [F LABEL]` (`reach`) or `Rmax=? [F LABEL]`
+(`reward`, state rewards only); the player maximizes and nature minimizes. It checks the data with
+`IntervalData.valid`, after which `IntervalData.ervi_sound_of_valid` applies. The parser and the
+objective encodings are not verified.
+
+On Storm's test models (`resources/examples/testfiles/imdp`), the bounds at the initial state
+contain the robust values expected by Storm's `RobustMdpPrctlModelCheckerTest`:
+
+| Model | Objective | Storm | ERVI bounds | ε |
+|---|---|---|---|---|
+| tiny-01, tiny-03 | `Pmax F target` | 0.4 | [0.4, 0.4001] | 10⁻⁴ |
+| tiny-04 | `Pmax F target` | 1 | [0.99993, 1.00001] | 10⁻⁴ |
+| tiny-05 | `Pmax F target` | 0.3 | [0.3, 0.3001] | 10⁻⁴ |
+| tiny-09, tiny-11 | `Rmax F target` | 1.25 | [1.24992, 1.25002] | 10⁻⁴ |
+| tiny-14 | `Rmax F target` | 2.25 | [2.24992, 2.25002] | 10⁻⁴ |
+| crowds-quotient-3-5 | `Pmax F observe0Greater1` | 0.1383409 | [0.13066, 0.14066] | 10⁻² |
+
 `Impl/Core.lean` imports no Mathlib, so the executable builds in seconds. `fuel` only bounds the
 number of iterations; `none` means it ran out. Arithmetic is exact, so denominators grow with the
-number of iterations, which limits the size of models that run quickly.
+number of iterations, which limits the size of models that run quickly: crowds (34 states) takes
+19 s at ε = 10⁻² and over 5 minutes at 10⁻⁴; tiny-04 takes 21 s. The oracles also work on
+dense vectors, so each Bellman step costs `O(n³ m)`, which rules out models such as brp-16-2
+(613 states).
 
 ## Building
 

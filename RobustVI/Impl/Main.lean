@@ -1,4 +1,4 @@
-import RobustVI.Impl.Core
+import RobustVI.Impl.Drn
 
 /-!
 # Examples (`lake exe ervi`)
@@ -66,10 +66,30 @@ def report {n m : Nat} [NeZero m] (name : String) (O : Oracle n m) (ε : Rat) (f
       IO.println s!"{name}: ({t1 - t0} ms)\n  L = {f L} ...\n  U = {f U} ..."
   (← IO.getStdout).flush
 
-end RobustVI.Impl
+/-- A nonnegative rational as a decimal with 6 digits (rounded down). -/
+def fmt (q : Rat) : String :=
+  let x := (q * 1000000).floor
+  let ip := x / 1000000
+  let fp := (x % 1000000).toNat
+  let fs := toString fp
+  s!"{ip}." ++ "".pushn '0' (6 - fs.length) ++ fs
 
-open RobustVI.Impl in
-def main : IO Unit := do
+/-- Run ERVI on a DRN file. -/
+def runFile (path : String) (obj : Drn.Objective) (ε : Rat) : IO Unit := do
+  let content ← IO.FS.readFile path
+  let sts ← IO.ofExcept ((Drn.parse content).mapError IO.userError)
+  let M ← IO.ofExcept ((Drn.encode sts obj).mapError IO.userError)
+  IO.println s!"{path}: {M.n} states, {M.k + 1} actions, valid = {M.data.valid}"
+  let t0 ← IO.monoMsNow
+  match M.data.oracle.ervi ε 100000 with
+  | none => IO.println "out of fuel"
+  | some (L, U) =>
+    let t1 ← IO.monoMsNow
+    IO.println s!"  initial state: {fmt L[M.init]} ≤ V ≤ {fmt U[M.init]}  ({t1 - t0} ms)"
+    IO.println s!"  exact: L = {L[M.init]}, U = {U[M.init]}"
+
+/-- The built-in examples. -/
+def examples : IO Unit := do
   IO.println s!"B(4,2,1) = {(fig1Interval.oracle.bellman #v[4, 2, 1]).toList}"
   IO.println s!"A(4,2,1) = {(fig1Interval.oracle.sound #v[4, 2, 1]).toList}"
   report "Fig. 1, interval" fig1Interval.oracle (1 / 100) 1000
@@ -77,3 +97,19 @@ def main : IO Unit := do
   report "Fig. 1, L₁" fig1L1.oracle (1 / 100) 1000
   for N in [4, 6, 8, 10, 20] do
     report s!"chain {N}, interval" (chain N).oracle (1 / 100) 100000
+
+end RobustVI.Impl
+
+open RobustVI.Impl in
+/-- `ervi` runs the built-in examples; `ervi FILE.drn (reach|reward) LABEL [1/ε]` runs a DRN file. -/
+def main (args : List String) : IO Unit := do
+  match args with
+  | [] => examples
+  | path :: kind :: label :: rest =>
+    let obj ← match kind with
+      | "reach" => pure (Drn.Objective.reach label)
+      | "reward" => pure (Drn.Objective.reward label)
+      | _ => throw (IO.userError "objective must be reach or reward")
+    let d := (rest.head?.bind String.toNat?).getD 10000
+    runFile path obj (1 / (d : Rat))
+  | _ => IO.println "usage: ervi [FILE.drn (reach|reward) LABEL [1/eps]]"

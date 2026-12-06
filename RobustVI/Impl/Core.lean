@@ -166,6 +166,12 @@ def IntervalData.oracle {n m : Nat} (D : IntervalData n m) : Oracle n m where
     let b := boxFill (Vector.ofFn (D.lo s a)) (Vector.ofFn (D.hi s a)) 1 x
     vsum n fun t => b[t] * x[t]
 
+/-- Decidable check of the validity conditions (nonnegative rewards, `0 ≤ lo ≤ hi`, and
+`∑ lo ≤ 1 ≤ ∑ hi`). -/
+def IntervalData.valid {n m : Nat} (D : IntervalData n m) : Bool :=
+  decide ((∀ s, 0 ≤ D.r s) ∧ ∀ s a, (∀ t, 0 ≤ D.lo s a t ∧ D.lo s a t ≤ D.hi s a t) ∧
+    vsum n (D.lo s a) ≤ 1 ∧ 1 ≤ vsum n (D.hi s a))
+
 /-- `L∞` uncertainty: `𝒫(s, α) = {δ ∈ Δ(S) | ‖δ - μ‖∞ ≤ ρ}`. -/
 structure LinfData (n m : Nat) where
   /-- Rewards. -/

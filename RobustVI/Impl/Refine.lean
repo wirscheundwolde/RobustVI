@@ -451,6 +451,20 @@ theorem ervi_sound {ε : ℚ} (hε : 0 < ε) {fuel : ℕ} {L U : Vector ℚ n}
       ∀ s : Fin n, U[s] - L[s] ≤ ε :=
   D.oracle.ervi_sound (D.oracle_spec ▸ Exec.IntervalData.correct h) hε hrun hV
 
+omit [NeZero m] in
+/-- The runtime validity check implies validity. -/
+theorem valid_spec (hv : D.valid = true) : D.toExec.Valid := by
+  simpa [IntervalData.valid, toExec, Exec.IntervalData.Valid, vsum_eq] using hv
+
+/-- **Soundness for checked data.** If `D.valid` holds and ERVI returns `(L, U)`, then
+`L ≤ V ≤ U` and `U - L ≤ ε` for the robust MDP described by `D`. -/
+theorem ervi_sound_of_valid (hv : D.valid = true) {ε : ℚ} (hε : 0 < ε) {fuel : ℕ}
+    {L U : Vector ℚ n} (hrun : D.oracle.ervi ε fuel = some (L, U))
+    (hV : (D.toExec.toRMDP (valid_spec D hv)).FiniteValue) :
+    toR (get L) ≤ (D.toExec.toRMDP (valid_spec D hv)).V ∧
+      (D.toExec.toRMDP (valid_spec D hv)).V ≤ toR (get U) ∧ ∀ s : Fin n, U[s] - L[s] ≤ ε :=
+  ervi_sound D (valid_spec D hv) hε hrun hV
+
 /-- **The fast interval ERVI terminates.** -/
 theorem ervi_terminates (hV : (D.toExec.toRMDP h).FiniteValue) {ε : ℚ} (hε : 0 < ε) :
     ∃ fuel, (D.oracle.ervi ε fuel).isSome :=
