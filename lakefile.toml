@@ -16,3 +16,7 @@ rev = "v4.37.0-rc2"
 
 [[lean_lib]]
 name = "RobustVI"
+
+[[lean_exe]]
+name = "ervi"
+root = "RobustVI.Impl.Main"

@@ -58,11 +58,49 @@ All files compile with no `sorry`. The main theorems depend only on the standard
 - **Algorithm 2** is modelled by its sequence of iterates. `ervi ε` returns the first return
   point in execution order, or `none` if there is none. Theorem 5.1 proves that ERVI returns
   `some (L, U)` and that `U s - L s ≤ ε` holds at **every** state, which includes `s_I`.
-- **Oracle lemmas**: the uncertainty set is `{δ ∈ Δ(S) | supp δ ⊆ S₀, d(δ, μ) ≤ ρ}`. Lemma 4.5
-  assumes `supp μ ⊆ S₀`. Lemmas E.1 and E.2 assume `supp μ = S₀`. The paper gives only proof
-  sketches for E.1 and E.2; here both are fully proved.
-- Not formalized: the examples, the complexity remark in Sec. 4.2, the Julia implementation,
-  and the experiments.
+- **Uncertainty sets**: all results up to Theorem 5.1 hold for arbitrary nonempty compact sets
+  `𝒫(s, α) ⊆ Δ(S)`. Only the oracle lemmas in `Oracles.lean` fix a shape: there the set is a
+  distance ball `{δ ∈ Δ(S) | supp δ ⊆ S₀, d(δ, μ) ≤ ρ}`, because Lemmas 4.5, E.1 and E.2 are
+  about such balls. Lemma 4.5 assumes `supp μ ⊆ S₀`. Lemmas E.1 and E.2 assume `supp μ = S₀`.
+  The paper gives only proof sketches for E.1 and E.2; here both are fully proved.
+- Not formalized: the complexity remark in Sec. 4.2, the Julia implementation, and the
+  experiments.
+
+## Verified implementation
+
+ERVI runs over exact rationals, for any oracle that computes `q_x(s, α)`, and is instantiated for
+interval, `L∞` and `L₁` uncertainty sets. The code is in four layers:
+
+| Layer | Contents | Files |
+|---|---|---|
+| Specification | Algorithms 1 and 2 over `Fin n → ℚ` with `Finset`s; proved equal to `𝒜` and sound/terminating | `Exec/Generic.lean` |
+| Oracles | Box filling (threshold argument, no sorting); interval, `L∞`, `L₁` oracles proved exact | `Exec/BoxFill.lean`, `Exec/Instances.lean` |
+| Implementation | Plain `Vector Rat n` code, core Lean only, compiled natively | `Impl/Core.lean` |
+| Refinement | Each implementation function equals its specification | `Impl/Refine.lean` |
+
+Main theorems (`Impl/Refine.lean`), for an oracle `O` whose specification is correct for `M`:
+
+- `Oracle.ervi_sound`: if `O.ervi ε fuel = some (L, U)` then `L ≤ V ≤ U` and `U - L ≤ ε`
+  everywhere.
+- `Oracle.ervi_terminates`: if `V` is finite, some fuel makes `O.ervi ε fuel` return.
+- `IntervalData.ervi_sound`/`ervi_terminates`, and the same for `LinfData` and `L1Data`: the
+  same for the concrete oracles, with no assumption on the oracle. For `L∞`, `LinfData.toExec.toRMDP`
+  has exactly the `L∞` balls as uncertainty sets (`Exec.LinfData.linf_P`).
+
+The `L₁` oracle moves mass `min(ρ/2, 1)` from the highest-value states (by box filling) to a
+lowest-value state. The `L∞` oracle is the interval oracle with bounds `max 0 (μ - ρ)` and
+`min 1 (μ + ρ)`.
+
+`Impl/Main.lean` runs the example of Fig. 1 with each kind of set, and chains of up to 20 states
+whose zero-reward self-loops create end components:
+
+```
+lake build ervi && .lake/build/bin/ervi
+```
+
+`Impl/Core.lean` imports no Mathlib, so the executable builds in seconds. `fuel` only bounds the
+number of iterations; `none` means it ran out. Arithmetic is exact, so denominators grow with the
+number of iterations, which limits the size of models that run quickly.
 
 ## Building
 
