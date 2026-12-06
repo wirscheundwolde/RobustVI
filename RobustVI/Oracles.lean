@@ -54,7 +54,7 @@ lemma supp_ite_A {f : S → ℝ} :
     supp (fun s => if s ∈ S0 ∩ T then f s else 0) ⊆ ↑S0 ∩ ↑T := by
   intro s hs
   by_contra h
-  exact hs (if_neg (by simpa using h))
+  exact hs (ite_eq_right (by simpa using h))
 
 end common
 
@@ -135,10 +135,11 @@ theorem lp_escape {p ρ : ℝ} (hp : 1 ≤ p) {μ : S → ℝ} (hμ : IsDist μ)
       show ∑ x ∈ A, μ x + n * (m / n) = 1
       rw [mul_div_cancel₀ _ hn.ne']; exact hAB
     · unfold lpDist
-      rw [hsplit δ fun s h => if_neg h]
+      rw [hsplit δ fun s h => ite_eq_right h]
       have : ∑ s ∈ A, |δ s - μ s| ^ p = n * (m / n) ^ p := by
         rw [sum_congr rfl fun s hs => by
-          simp only [δ]; rw [if_pos hs, add_sub_cancel_left, abs_of_nonneg (div_nonneg hm0 hn.le)],
+          simp only [δ]
+          rw [ite_eq_left hs, add_sub_cancel_left, abs_of_nonneg (div_nonneg hm0 hn.le)],
           sum_const, nsmul_eq_mul]
       rw [this, hid hn]; exact hρ
 
@@ -193,13 +194,13 @@ theorem chi2_escape {ρ : ℝ} {μ : S → ℝ} (hμ : IsDist μ) {S0 T : Finset
       · exact le_rfl
     · simp only [δ]
       rw [sum_ite_mem, univ_inter, ← sum_div]; exact div_self ha.ne'
-    · rw [hsplit δ fun s h => if_neg h]
+    · rw [hsplit δ fun s h => ite_eq_right h]
       refine le_trans (le_of_eq ?_) hρ
       rw [← hval ha]
       have hm : m = 1 - a := by linarith
       have hsum : ∑ s ∈ A, (δ s - μ s) ^ 2 / μ s = ∑ s ∈ A, m ^ 2 / a ^ 2 * μ s :=
         sum_congr rfl fun s hs => by
-          simp only [δ]; rw [if_pos hs]
+          simp only [δ]; rw [ite_eq_left hs]
           have := hμpos s (mem_inter.1 hs).1
           rw [hm]; field_simp
       rw [hsum, ← mul_sum]
@@ -213,7 +214,7 @@ def kl (S0 : Finset S) (δ μ : S → ℝ) : ℝ := ∑ s ∈ S0, δ s * Real.lo
 
 /-- **Lemma E.2.** Escape oracle for forward KL balls, `supp μ = S₀`. -/
 theorem kl_escape {ρ : ℝ} {μ : S → ℝ} (hμ : IsDist μ) {S0 T : Finset S}
-    (hμpos : ∀ s ∈ S0, 0 < μ s) (hμS : ∀ s ∉ S0, μ s = 0) :
+    (hμpos : ∀ s ∈ S0, 0 < μ s) :
     (∃ δ, IsDist δ ∧ supp δ ⊆ ↑S0 ∧ kl S0 δ μ ≤ ρ ∧ supp δ ⊆ ↑T) ↔
       (S0 ∩ T).Nonempty ∧ -Real.log (∑ s ∈ S0 ∩ T, μ s) ≤ ρ := by
   set A := S0 ∩ T
@@ -262,11 +263,11 @@ theorem kl_escape {ρ : ℝ} {μ : S → ℝ} (hμ : IsDist μ) {S0 T : Finset S
       · exact le_rfl
     · simp only [δ]
       rw [sum_ite_mem, univ_inter, ← sum_div]; exact div_self ha.ne'
-    · rw [hsplit δ fun s h => if_neg h]
+    · rw [hsplit δ fun s h => ite_eq_right h]
       refine le_trans (le_of_eq ?_) hρ
       have hsum : ∑ s ∈ A, δ s * Real.log (δ s / μ s) = ∑ s ∈ A, μ s / a * -Real.log a :=
         sum_congr rfl fun s hs => by
-          simp only [δ]; rw [if_pos hs]
+          simp only [δ]; rw [ite_eq_left hs]
           have := hμpos s (mem_inter.1 hs).1
           have h1 : μ s / a / μ s = a⁻¹ := by field_simp
           rw [h1, Real.log_inv]

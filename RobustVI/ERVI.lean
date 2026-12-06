@@ -14,7 +14,6 @@ open Finset Filter
 open scoped Classical
 
 set_option linter.unusedSectionVars false
-set_option linter.deprecated false
 
 noncomputable section
 
@@ -32,7 +31,7 @@ variable (M) in
 lemma Aop_le_add {x y : S → ℝ} {d : ℝ} (hd : 0 ≤ d) (h : ∀ s, y s ≤ x s + d) (s : S) :
     M.Aop y s ≤ M.Aop x s + d := by
   by_cases hs : s ∈ M.Z
-  · by_contra hlt; push_neg at hlt
+  · by_contra hlt; push Not at hlt
     set c := (M.Aop x s + d + M.Aop y s) / 2
     have hA := M.Aop_nonneg_of_Z x hs
     have hlam : 0 < c - d := by simp only [c]; linarith
@@ -58,9 +57,9 @@ variable (M) in
 /-- `𝒜↓(x) = min(x, 𝒜(x))` (line 9 of Algorithm 2). -/
 def Adown (x : S → ℝ) (s : S) : ℝ := min (x s) (M.Aop x s)
 
-lemma Adown_le (x : S → ℝ) : M.Adown x ≤ x := fun s => min_le_left _ _
+lemma Adown_le (x : S → ℝ) : M.Adown x ≤ x := fun _ => min_le_left _ _
 
-lemma Adown_mono : Monotone M.Adown := fun x y h s =>
+lemma Adown_mono : Monotone M.Adown := fun _ _ h s =>
   min_le_min (h s) (M.Aop_mono h s)
 
 lemma Adown_nonneg {x : S → ℝ} (hx : 0 ≤ x) : 0 ≤ M.Adown x := fun s =>
@@ -139,7 +138,7 @@ theorem Uinf_eq_V (hV : M.FiniteValue) {U : S → ℝ} (hU : M.V ≤ U) : M.Uinf
   rw [this]; exact min_le_right _ _
 
 /-- Park induction: a nonnegative pre-fixed point of `𝒜` bounds `V`. -/
-theorem V_le_of_Aop_le (hV : M.FiniteValue) {U : S → ℝ} (hU : 0 ≤ U) (h : M.Aop U ≤ U) :
+theorem V_le_of_Aop_le {U : S → ℝ} (hU : 0 ≤ U) (h : M.Aop U ≤ U) :
     M.V ≤ U := by
   have : ∀ n, M.Aop^[n] 0 ≤ U := fun n => by
     induction n with
@@ -201,10 +200,10 @@ lemma innerLoop_spec (hV : M.FiniteValue) {δ : ℝ} (hδ : 0 < δ) (p : ℕ) :
       rw [← Function.iterate_succ_apply' M.B]; exact le_V hV _ s
     have h2 : M.Bi N s ≤ M.Bi (max p N) s := M.B_iterate_mono (le_max_right p N) s
     linarith [hN s]
-  unfold innerLoop; rw [dif_pos h]; exact (Nat.find_spec h).2
+  unfold innerLoop; rw [dite_eq_left h]; exact (Nat.find_spec h).2
 
 lemma mIdx_mono (ε : ℝ) : Monotone (M.mIdx ε) :=
-  monotone_nat_of_le_succ fun j => innerLoop_ge _ _
+  monotone_nat_of_le_succ fun _ => innerLoop_ge _ _
 
 lemma Lr_le_V (hV : M.FiniteValue) (ε : ℝ) (j : ℕ) : M.Lr ε j ≤ M.V := le_V hV _
 
@@ -224,12 +223,12 @@ lemma Ur_nonneg {ε : ℝ} (hε : 0 < ε) (j i : ℕ) : 0 ≤ M.Ur ε j i := by
 theorem returns_sound (hV : M.FiniteValue) {ε : ℝ} (hε : 0 < ε) {j i : ℕ}
     (h : M.Returns ε j i) :
     M.Lr ε j ≤ M.V ∧ M.V ≤ M.Ur ε j i ∧ ∀ s, M.Ur ε j i s - M.Lr ε j s ≤ ε := by
-  refine ⟨Lr_le_V hV ε j, V_le_of_Aop_le hV (Ur_nonneg hε j i) h.2, fun s => ?_⟩
+  refine ⟨Lr_le_V hV ε j, V_le_of_Aop_le (Ur_nonneg hε j i) h.2, fun s => ?_⟩
   have := Uit_anti (M := M) (fun s => M.Lr ε j s + ε) (Nat.zero_le i) s
   simp only [Ur, Uit, Function.iterate_zero, id] at this ⊢
   linarith
 
-lemma eventually_epsR_lt {ε : ℝ} (hε : 0 < ε) {g : ℝ} (hg : 0 < g) :
+lemma eventually_epsR_lt (ε : ℝ) {g : ℝ} (hg : 0 < g) :
     ∀ᶠ j in atTop, epsR ε j < g := by
   obtain ⟨n, hn⟩ := pow_unbounded_of_one_lt (ε / g) (by norm_num : (1 : ℝ) < 2)
   refine eventually_atTop.2 ⟨n, fun j hj => ?_⟩
@@ -254,15 +253,15 @@ lemma exists_Lr_close (hV : M.FiniteValue) {ε : ℝ} (hε : 0 < ε) :
     refine ⟨j, fun s => (hN0 s).trans ?_⟩
     have h2 : M.Bi N0 s ≤ M.Lr ε j s := M.B_iterate_mono hj s
     linarith
-  push_neg at hbig
+  push Not at hbig
   -- For each `k < N0`, eventually `ε_j` is below the positive gap at `k`, if any.
   have hk : ∀ k ∈ range N0, ∀ᶠ j in atTop,
       (∀ s, M.B (M.Bi k) s - M.Bi k s ≤ epsR ε j) → ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ 0 := by
     intro k _
     by_cases hpos : ∃ s, 0 < M.B (M.Bi k) s - M.Bi k s
     · obtain ⟨s, hs⟩ := hpos
-      exact (eventually_epsR_lt hε hs).mono fun j hj h => absurd (h s) (not_le.2 hj)
-    · push_neg at hpos; exact Eventually.of_forall fun _ _ => hpos
+      exact (eventually_epsR_lt ε hs).mono fun j hj h => absurd (h s) (not_le.2 hj)
+    · push Not at hpos; exact Eventually.of_forall fun _ _ => hpos
   obtain ⟨j, hj⟩ := ((eventually_all_finset _).2 hk).exists
   set k := M.mIdx ε j
   have hkspec : ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ epsR ε j := by
@@ -287,61 +286,62 @@ lemma exists_Lr_close (hV : M.FiniteValue) {ε : ℝ} (hε : 0 < ε) :
       _ = M.Lr ε j s := by rw [hstab]; rfl
   linarith
 
+/-- Termination of ERVI: some round returns. -/
+theorem ervi_terminates (hV : M.FiniteValue) {ε : ℝ} (hε : 0 < ε) : ∃ j i, M.Returns ε j i := by
+  obtain ⟨j0, hj0⟩ := exists_Lr_close hV hε
+  set W := M.Uit (fun s => M.V s + ε)
+  have hVW : M.V ≤ fun s => M.V s + ε := fun s => by linarith
+  obtain ⟨n, hn⟩ := exists_Uit_close hV hVW (half_pos hε)
+  rw [Uinf_eq_V hV hVW] at hn
+  obtain ⟨j, hj⟩ := ((eventually_ge_atTop j0).and
+    (eventually_epsR_lt ε (show (0 : ℝ) < 1 / (n + 1) by positivity))).exists
+  refine ⟨j, n, ?_, fun s => ?_⟩
+  · have hpos : 0 < epsR ε j := by unfold epsR; positivity
+    have : (n : ℝ) + 1 < 1 / epsR ε j := by
+      rw [lt_div_iff₀ hpos]; rw [lt_div_iff₀ (by positivity)] at hj
+      linarith [hj.2]
+    exact Nat.lt_ceil.2 (by linarith)
+  set U0 : S → ℝ := fun s => M.Lr ε j s + ε
+  have hU0W : U0 ≤ fun s => M.V s + ε := fun s => by
+    simp only [U0]; linarith [Lr_le_V hV ε j s]
+  have hUn : M.Ur ε j n s < U0 s := by
+    have := Uit_mono (M := M) hU0W n s
+    have := hn s
+    have := hj0 j hj.1 s
+    simp only [Ur, U0] at *; linarith
+  -- some step strictly decreases at `s`
+  have hstep : ∃ i < n, M.Ur ε j (i + 1) s < M.Ur ε j i s := by
+    by_contra hno; push Not at hno
+    have : ∀ i ≤ n, M.Ur ε j i s = U0 s := fun i => by
+      induction i with
+      | zero => intro _; rfl
+      | succ i ih =>
+        intro hi
+        exact le_antisymm (by rw [← ih (by omega)]; exact Uit_anti _ (Nat.le_succ i) s)
+          (by rw [← ih (by omega)]; exact hno i (by omega))
+    linarith [this n le_rfl]
+  obtain ⟨i, hi, hlt⟩ := hstep
+  have hAi : M.Aop (M.Ur ε j i) s ≤ M.Ur ε j i s := by
+    have : M.Ur ε j (i + 1) s = min (M.Ur ε j i s) (M.Aop (M.Ur ε j i) s) := by
+      simp only [Ur]; rw [Uit_succ]; rfl
+    rw [this] at hlt
+    exact (min_lt_iff.1 hlt).resolve_left (lt_irrefl _) |>.le
+  -- once `𝒜(U_i)(s) ≤ U_i(s)` it stays so
+  have hprop : ∀ m, M.Aop (M.Ur ε j (i + m)) s ≤ M.Ur ε j (i + m) s := fun m => by
+    induction m with
+    | zero => exact hAi
+    | succ m ih =>
+      have heq : M.Ur ε j (i + m + 1) s = M.Aop (M.Ur ε j (i + m)) s := by
+        simp only [Ur]; rw [Uit_succ]; exact min_eq_right ih
+      rw [← add_assoc, heq]
+      exact M.Aop_mono (Uit_anti _ (Nat.le_succ _)) s
+  have := hprop (n - i)
+  rwa [Nat.add_sub_cancel' hi.le] at this
 /-- **Theorem 5.1.** ERVI terminates and returns `L, U` with `L ≤ V ≤ U` and `U - L ≤ ε`. -/
 theorem ervi_correct (hV : M.FiniteValue) {ε : ℝ} (hε : 0 < ε) :
     ∃ L U, M.ervi ε = some (L, U) ∧ L ≤ M.V ∧ M.V ≤ U ∧ ∀ s, U s - L s ≤ ε := by
-  -- Termination: exhibit some return point.
-  have hex : ∃ j i, M.Returns ε j i := by
-    obtain ⟨j0, hj0⟩ := exists_Lr_close hV hε
-    set W := M.Uit (fun s => M.V s + ε)
-    have hVW : M.V ≤ fun s => M.V s + ε := fun s => by linarith
-    obtain ⟨n, hn⟩ := exists_Uit_close hV hVW (half_pos hε)
-    rw [Uinf_eq_V hV hVW] at hn
-    obtain ⟨j, hj⟩ := ((eventually_ge_atTop j0).and
-      (eventually_epsR_lt hε (show (0 : ℝ) < 1 / (n + 1) by positivity))).exists
-    refine ⟨j, n, ?_, fun s => ?_⟩
-    · have hpos : 0 < epsR ε j := by unfold epsR; positivity
-      have : (n : ℝ) + 1 < 1 / epsR ε j := by
-        rw [lt_div_iff₀ hpos]; rw [lt_div_iff₀ (by positivity)] at hj
-        linarith [hj.2]
-      exact Nat.lt_ceil.2 (by linarith)
-    set U0 : S → ℝ := fun s => M.Lr ε j s + ε
-    have hU0W : U0 ≤ fun s => M.V s + ε := fun s => by
-      simp only [U0]; linarith [Lr_le_V hV ε j s]
-    have hUn : M.Ur ε j n s < U0 s := by
-      have := Uit_mono (M := M) hU0W n s
-      have := hn s
-      have := hj0 j hj.1 s
-      simp only [Ur, U0] at *; linarith
-    -- some step strictly decreases at `s`
-    have hstep : ∃ i < n, M.Ur ε j (i + 1) s < M.Ur ε j i s := by
-      by_contra hno; push_neg at hno
-      have : ∀ i ≤ n, M.Ur ε j i s = U0 s := fun i => by
-        induction i with
-        | zero => intro _; rfl
-        | succ i ih =>
-          intro hi
-          exact le_antisymm (by rw [← ih (by omega)]; exact Uit_anti _ (Nat.le_succ i) s)
-            (by rw [← ih (by omega)]; exact hno i (by omega))
-      linarith [this n le_rfl]
-    obtain ⟨i, hi, hlt⟩ := hstep
-    have hAi : M.Aop (M.Ur ε j i) s ≤ M.Ur ε j i s := by
-      have : M.Ur ε j (i + 1) s = min (M.Ur ε j i s) (M.Aop (M.Ur ε j i) s) := by
-        simp only [Ur]; rw [Uit_succ]; rfl
-      rw [this] at hlt
-      exact (min_lt_iff.1 hlt).resolve_left (lt_irrefl _) |>.le
-    -- once `𝒜(U_i)(s) ≤ U_i(s)` it stays so
-    have hprop : ∀ m, M.Aop (M.Ur ε j (i + m)) s ≤ M.Ur ε j (i + m) s := fun m => by
-      induction m with
-      | zero => exact hAi
-      | succ m ih =>
-        have heq : M.Ur ε j (i + m + 1) s = M.Aop (M.Ur ε j (i + m)) s := by
-          simp only [Ur]; rw [Uit_succ]; exact min_eq_right ih
-        rw [← add_assoc, heq]
-        exact M.Aop_mono (Uit_anti _ (Nat.le_succ _)) s
-    have := hprop (n - i)
-    rwa [Nat.add_sub_cancel' hi.le] at this
-  refine ⟨_, _, dif_pos hex, returns_sound hV hε (Nat.find_spec (Nat.find_spec hex))⟩
+  have hex := ervi_terminates hV hε
+  refine ⟨_, _, dite_eq_left hex, returns_sound hV hε (Nat.find_spec (Nat.find_spec hex))⟩
 
 end RMDP
 

@@ -13,7 +13,6 @@ open Finset
 open scoped Classical
 
 set_option linter.unusedSectionVars false
-set_option linter.deprecated false
 
 noncomputable section
 
@@ -77,7 +76,7 @@ lemma le_ex_of_supp (hδ : IsDist δ) {c : ℝ} (h : ∀ s ∈ supp δ, c ≤ x 
 
 lemma ex_lt_of_supp (hδ : IsDist δ) {c : ℝ} (h : ∀ s ∈ supp δ, x s < c) : ex δ x < c := by
   obtain ⟨s0, hs0⟩ : ∃ s, δ s ≠ 0 := by
-    by_contra h0; push_neg at h0; have := hδ.2; simp [h0] at this
+    by_contra h0; push Not at h0; have := hδ.2; simp [h0] at this
   have hle : ∀ s, δ s * x s ≤ δ s * c := fun s => by
     by_cases hs : δ s = 0
     · simp [hs]
@@ -211,7 +210,7 @@ theorem isTrap_iff (x : S → ℝ) (lam : ℝ) (T : Set S) :
       T ⊆ M.Z ∧ ∀ s ∈ T, ∀ a, M.q x s a < lam ∨ ∃ δ ∈ M.P s a, supp δ ⊆ T := by
   unfold IsTrap Escapes
   refine and_congr Iff.rfl (forall₂_congr fun s _ => ?_)
-  push_neg
+  push Not
   refine forall_congr' fun a => ?_
   constructor
   · intro h; by_cases hl : lam ≤ M.q x s a
@@ -299,13 +298,13 @@ theorem Aop_eq_max (x : S → ℝ) {s : S} (hs : s ∈ M.Z) :
     M.Aop x s =
       (insert 0 ((M.Qset x).filter fun μ => s ∉ M.trapSet x μ)).max' (insert_nonempty _ _) := by
   have hs' : M.r s = 0 := hs
-  rw [Aop, if_pos hs']
+  rw [Aop, ite_eq_left hs']
   exact (M.isGreatest_Amax x hs).csSup_eq
 
 lemma Aop_of_Z {x : S → ℝ} {s : S} (hs : s ∈ M.Z) :
-    M.Aop x s = sSup (M.W x s ∪ {0}) := if_pos hs
+    M.Aop x s = sSup (M.W x s ∪ {0}) := ite_eq_left hs
 
-lemma Aop_of_not_Z {x : S → ℝ} {s : S} (hs : s ∉ M.Z) : M.Aop x s = M.B x s := if_neg hs
+lemma Aop_of_not_Z {x : S → ℝ} {s : S} (hs : s ∉ M.Z) : M.Aop x s = M.B x s := ite_eq_right hs
 
 lemma Aop_nonneg_of_Z (x : S → ℝ) {s : S} (hs : s ∈ M.Z) : 0 ≤ M.Aop x s := by
   rw [M.Aop_eq_max x hs]; exact le_max' _ 0 (mem_insert_self _ _)
@@ -340,7 +339,7 @@ theorem mem_trapSet_iff {x : S → ℝ} {s : S} (hs : s ∈ M.Z) {lam : ℝ} (hl
     s ∈ M.trapSet x lam ↔ M.Aop x s < lam := by
   constructor
   · intro h
-    by_contra hle; push_neg at hle
+    by_contra hle; push Not at hle
     rcases M.Aop_attained x hs with h0 | ⟨_, hnt⟩
     · linarith
     · exact hnt (M.trapSet_mono hle h)
@@ -352,7 +351,9 @@ theorem trapSet_eq {x : S → ℝ} {lam : ℝ} (hl : 0 < lam) :
     M.trapSet x lam = {s | s ∈ M.Z ∧ M.Aop x s < lam} := by
   ext s
   constructor
-  · intro h; exact ⟨M.trapSet_subset_Z x lam h, (M.mem_trapSet_iff (M.trapSet_subset_Z x lam h) hl).1 h⟩
+  · intro h
+    have hZ := M.trapSet_subset_Z x lam h
+    exact ⟨hZ, (M.mem_trapSet_iff hZ hl).1 h⟩
   · rintro ⟨hs, h⟩; exact (M.mem_trapSet_iff hs hl).2 h
 
 /-- **Lemma 3.12.** `𝒜` is monotone. -/
@@ -368,7 +369,7 @@ theorem Aop_mono : Monotone M.Aop := by
 theorem Aop_le_B {x : S → ℝ} (hx : 0 ≤ x) : M.Aop x ≤ M.B x := by
   intro s
   by_cases hs : s ∈ M.Z
-  · by_contra hlt; push_neg at hlt
+  · by_contra hlt; push Not at hlt
     have hB := M.B_nonneg hx s
     rcases M.Aop_attained x hs with h0 | ⟨hpos, hnt⟩
     · simp only [Pi.zero_apply] at hB; linarith
@@ -383,7 +384,7 @@ theorem Aop_le_B {x : S → ℝ} (hx : 0 ≤ x) : M.Aop x ≤ M.B x := by
 theorem Aop_eq_B {x : S → ℝ} (hx : 0 ≤ x) (hxA : x ≤ M.Aop x) : M.Aop x = M.B x := by
   funext s
   refine le_antisymm (M.Aop_le_B hx s) ?_
-  by_contra hlt; push_neg at hlt
+  by_contra hlt; push Not at hlt
   have hs : s ∈ M.Z := by
     by_contra hs; rw [Aop_of_not_Z M hs] at hlt; exact lt_irrefl _ hlt
   have hr : M.r s = 0 := hs
@@ -468,7 +469,7 @@ theorem Aop_V (hV : M.FiniteValue) : M.Aop M.V = M.V := by
     exact M.Aop_mono (by rw [M.Aop_iterate_eq]; exact le_V hV n) s
   rw [M.Aop_eq_B (V_nonneg hV) hle, B_V hV]
 
-theorem V_le_of_fixed (hV : M.FiniteValue) {u : S → ℝ} (hu : 0 ≤ u) (hfix : M.Aop u = u) :
+theorem V_le_of_fixed {u : S → ℝ} (hu : 0 ≤ u) (hfix : M.Aop u = u) :
     M.V ≤ u := by
   have : ∀ n, M.Aop^[n] 0 ≤ u := fun n => by
     induction n with
@@ -477,12 +478,31 @@ theorem V_le_of_fixed (hV : M.FiniteValue) {u : S → ℝ} (hu : 0 ≤ u) (hfix 
   intro s
   exact ciSup_le fun n => by rw [← M.Aop_iterate_eq]; exact this n s
 
+/-- Key step of Theorem 3.14: if `x - V ≤ γ` with equality at `s`, and action `α` makes the
+Bellman inequality at `s` tight for `x`, then nature's `V`-optimal response at `(s, α)` stays in
+the states of maximal gap `γ` and has `x`-expectation `x(s) - r(s)`. -/
+lemma exists_maxgap_witness (hV : M.FiniteValue) {x : S → ℝ} {γ : ℝ}
+    (hγ : ∀ t, x t - M.V t ≤ γ) {s : S} (hsγ : x s - M.V s = γ) {a : Act}
+    (ha : x s - M.r s ≤ M.q x s a) :
+    ∃ δ ∈ M.P s a, (∀ t ∈ supp δ, x t - M.V t = γ) ∧ ex δ x = x s - M.r s := by
+  obtain ⟨δ, hδ, he, -⟩ := M.exists_min M.V s a
+  have hd := M.P_dist s a δ hδ
+  have h1 := M.q_le (x := x) hδ
+  have h2 : ex δ x ≤ ex δ M.V + γ := ex_le_add hd fun t => by linarith [hγ t]
+  have h3 := M.q_le_B M.V s a
+  rw [B_V hV] at h3
+  have hsub : ex δ (fun t => x t - M.V t) = ex δ x - ex δ M.V := by
+    simp [ex, mul_sub, sum_sub_distrib]
+  refine ⟨δ, hδ, fun t ht => ?_, by linarith⟩
+  exact eq_on_supp_of_le hd (f := fun t => x t - M.V t) (c := γ) (fun t _ => hγ t)
+    (by linarith) t ht
+
 /-- **Theorem 3.14.** Every post-fixed point of `𝒜` lies below `V`. -/
 theorem le_V_of_le_Aop (hV : M.FiniteValue) {x : S → ℝ} (hx : 0 ≤ x) (hxA : x ≤ M.Aop x) :
     x ≤ M.V := by
   by_contra hcon
   obtain ⟨s1, hs1⟩ : ∃ s, M.V s < x s := by
-    by_contra h; push_neg at h; exact hcon h
+    by_contra h; push Not at h; exact hcon h
   have : Nonempty S := ⟨s1⟩
   have hAB := M.Aop_eq_B hx hxA
   have hBV := B_V hV
@@ -502,24 +522,11 @@ theorem le_V_of_le_Aop (hV : M.FiniteValue) {x : S → ℝ} (hx : 0 ≤ x) (hxA 
     show 0 < Mset.inf' hMne x
     have h0 : 0 ≤ M.V s0 := V_nonneg hV s0
     rw [hs0]; linarith
-  -- General sublemma
   have G : ∀ s ∈ Mset, ∀ a, x s - M.r s ≤ M.q x s a →
       ∃ δ ∈ M.P s a, (supp δ ⊆ {t | t ∈ Mset}) ∧ ex δ x = x s - M.r s := by
     intro s hs a ha
-    have hsγ := (mem_filter.1 hs).2
-    obtain ⟨δ, hδ, he, -⟩ := M.exists_min M.V s a
-    have hd := M.P_dist s a δ hδ
-    have h1 := M.q_le (x := x) hδ
-    have h2 : ex δ x ≤ ex δ M.V + γ := ex_le_add hd fun t => by linarith [hγ t]
-    have h3 := M.q_le_B M.V s a
-    rw [hBV] at h3
-    have heq : ex δ x = ex δ M.V + γ := by linarith
-    refine ⟨δ, hδ, fun t ht => ?_, by linarith⟩
-    have hsub : ex δ (fun t => x t - M.V t) = ex δ x - ex δ M.V := by
-      simp [ex, mul_sub, sum_sub_distrib]
-    have := eq_on_supp_of_le hd (f := fun t => x t - M.V t) (c := γ) (fun t _ => hγ t)
-      (by linarith) t ht
-    exact mem_filter.2 ⟨mem_univ _, this⟩
+    obtain ⟨δ, hδ, hsupp, he⟩ := exists_maxgap_witness hV hγ (mem_filter.1 hs).2 ha
+    exact ⟨δ, hδ, fun t ht => mem_filter.2 ⟨mem_univ _, hsupp t ht⟩, he⟩
   have hsupp_ge : ∀ δ : S → ℝ, supp δ ⊆ {t | t ∈ Mset} → ∀ t ∈ supp δ, lam ≤ x t :=
     fun δ h t ht => hlamM t (h ht)
   -- (I) T ⊆ Z
@@ -537,7 +544,7 @@ theorem le_V_of_le_Aop (hV : M.FiniteValue) {x : S → ℝ} (hx : 0 ≤ x) (hxA 
     refine (M.isTrap_iff x lam T).2 ⟨hTZ, fun s hsT a => ?_⟩
     by_cases hq : M.q x s a < lam
     · exact Or.inl hq
-    · push_neg at hq
+    · push Not at hq
       have hr : M.r s = 0 := hTZ hsT
       obtain ⟨hsM, hsl⟩ := hsT
       obtain ⟨δ, hδ, hsupp, he⟩ := G s hsM a (by rw [hr, hsl]; linarith)
@@ -554,8 +561,8 @@ theorem le_V_of_le_Aop (hV : M.FiniteValue) {x : S → ℝ} (hx : 0 ≤ x) (hxA 
 point. -/
 theorem soundness (hV : M.FiniteValue) :
     Monotone M.Aop ∧ M.Aop M.V = M.V ∧ ∀ x, 0 ≤ x → M.Aop x = x → x = M.V :=
-  ⟨M.Aop_mono, Aop_V hV, fun x hx hfix =>
-    le_antisymm (le_V_of_le_Aop hV hx hfix.symm.le) (V_le_of_fixed hV hx hfix)⟩
+  ⟨M.Aop_mono, Aop_V hV, fun _ hx hfix =>
+    le_antisymm (le_V_of_le_Aop hV hx hfix.symm.le) (V_le_of_fixed hx hfix)⟩
 
 end RMDP
 

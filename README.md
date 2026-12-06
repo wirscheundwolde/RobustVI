@@ -25,27 +25,36 @@ All files compile with no `sorry`. The main theorems depend only on the standard
 | **Theorem 3.8 (soundness)** | `soundness` | `Basic.lean` |
 | Theorem C.1 | `exists_supp_subset_iff` | `Algorithm.lean` |
 | Theorem 4.1 | `escapes_iff` | `Algorithm.lean` |
-| Algorithm 1 | `applyA` (`sweep`, `round`) | `Algorithm.lean` |
-| Lemmas 4.3, 4.4 | `sweep_eq`, `round_spec` | `Algorithm.lean` |
-| **Theorem 4.2** | `applyA_eq` | `Algorithm.lean` |
+| Algorithm 1 (all runs) | `IsRunOfApplyA` (`SweepRun`, `FoldRun`); one run: `applyA` | `Algorithm.lean` |
+| Lemmas 4.3, 4.4 | `sweepRun_eq`, `round_spec` | `Algorithm.lean` |
+| **Theorem 4.2** | `applyA_run_eq` (every run), `applyA_eq` | `Algorithm.lean` |
 | Lemma D.1 | `Aop_nonexpansive` | `ERVI.lean` |
 | Lemmas D.2, D.3 | `Uinf_fixed`, `Uinf_eq_V` | `ERVI.lean` |
-| Algorithm 2 (ERVI) | `ervi` | `ERVI.lean` |
+| Algorithm 2 (ERVI) | `ervi`; termination: `ervi_terminates` | `ERVI.lean` |
 | **Theorem 5.1** | `ervi_correct` | `ERVI.lean` |
 | Lemma 4.5 (`L_p` oracle) | `lp_escape` | `Oracles.lean` |
 | Lemma E.1 (`χ²` oracle) | `chi2_escape` | `Oracles.lean` |
 | Lemma E.2 (KL oracle) | `kl_escape` | `Oracles.lean` |
+| Def. 2.3 (value via policies) | `policyValue`, `policyValue_eq_V` | `Policy.lean` |
+| Theorem A.1 (nature) | `natureOpt`, `nature_optimal` | `Policy.lean` |
 
 ## Modelling choices
 
 - **Value vectors** are `S → ℝ`. Where the paper works over `ℝ≥0^S`, the theorems take
   `0 ≤ x` as a hypothesis.
-- **The value `V`** is defined as `sup_n ℬⁿ(0)`. The proof of Lemma 3.13 calls this
-  characterization "well known". The policy-based Definition 2.3 and Theorem A.1 (optimal
-  policies are attained) are **not** formalized: they would need path measures. The paper's
-  assumption that `V` is finite appears as the hypothesis `FiniteValue`: the iterates are bounded.
-- **Algorithm 1**: the nondeterministic choice in line 7 (which escaping state is promoted) is
-  resolved by `Classical.choose`. The correctness proof (`sweep_eq`) uses only the fact that the chosen state escapes.
+- **The value `V`** is defined as `sup_n ℬⁿ(0)`. `Policy.lean` shows that this equals the value
+  of Def. 2.3 (`policyValue_eq_V`). Nature plays memoryless policies `π_N(s, α) ∈ 𝒫(s, α)`. The
+  player plays deterministic Markov policies, meaning the action may depend on the time step.
+  The expected total reward is the supremum of the n-step expected rewards, which are defined
+  by the usual backward recursion. Doing it this way avoids constructing path measures. For
+  memoryless player policies we prove only `memorylessValue_le_V`. The reverse inequality is the
+  sufficiency of memoryless policies, which the paper cites from Meggendorfer et al. (2025) rather
+  than proving. `nature_optimal` is nature's half of Theorem A.1: the memoryless policy that is
+  greedy for `V` is optimal. The paper's assumption that `V` is finite appears as the hypothesis
+  `FiniteValue`: the iterates are bounded.
+- **Algorithm 1**: `SweepRun` / `FoldRun` describe every run, including every order in which
+  line 7 promotes escaping states. Theorem 4.2 (`applyA_run_eq`) holds for all runs. `applyA` is
+  one concrete run.
 - **Algorithm 2** is modelled by its sequence of iterates. `ervi ε` returns the first return
   point in execution order, or `none` if there is none. Theorem 5.1 proves that ERVI returns
   `some (L, U)` and that `U s - L s ≤ ε` holds at **every** state, which includes `s_I`.

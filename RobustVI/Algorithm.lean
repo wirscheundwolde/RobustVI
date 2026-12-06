@@ -13,7 +13,6 @@ open Finset
 open scoped Classical
 
 set_option linter.unusedSectionVars false
-set_option linter.deprecated false
 
 noncomputable section
 
@@ -65,7 +64,8 @@ variable [Fintype Act] [Nonempty Act]
 /-! ### Algorithm 1 -/
 
 /-- Lines 7–8 of Algorithm 1: while some `s ∈ T` `λ`-escapes `T`, set `v(s) ← λ` and remove
-`s` from `T`. The escaping state is chosen arbitrarily (via `Classical.choose`). -/
+`s` from `T`. One fixed run, choosing the escaping state via `Classical.choose`; `SweepRun` below
+captures all runs. -/
 def sweep (x : S → ℝ) (lam : ℝ) (T : Finset S) (v : S → ℝ) : S → ℝ :=
   if h : ∃ s ∈ T, M.Escapes x lam ↑T s then
     sweep x lam (T.erase (Classical.choose h)) (Function.update v (Classical.choose h) lam)
@@ -86,49 +86,68 @@ def thresholds (x : S → ℝ) : List ℝ := ((M.Qset x).sort (· ≤ ·)).rever
 /-- **Algorithm 1** (`Apply_𝒜`). -/
 def applyA (x : S → ℝ) : S → ℝ := (M.thresholds x).foldl (M.round x) (M.initV x)
 
-/-- Effect of the while loop: exactly the states of `T` outside the largest trap are promoted. -/
-theorem sweep_eq (x : S → ℝ) (lam : ℝ) :
-    ∀ (T : Finset S) (v : S → ℝ), M.trapSet x lam ⊆ ↑T → ↑T ⊆ M.Z →
-      ∀ t, M.sweep x lam T v t = if t ∈ T ∧ t ∉ M.trapSet x lam then lam else v t := by
+/-- All runs of the while loop (lines 7–8): any escaping state may be promoted next. -/
+inductive SweepRun (x : S → ℝ) (lam : ℝ) : Finset S → (S → ℝ) → (S → ℝ) → Prop
+  | done {T : Finset S} {v : S → ℝ} : (¬ ∃ s ∈ T, M.Escapes x lam ↑T s) → SweepRun x lam T v v
+  | step {T : Finset S} {v w : S → ℝ} (s : S) : s ∈ T → M.Escapes x lam ↑T s →
+      SweepRun x lam (T.erase s) (Function.update v s lam) w → SweepRun x lam T v w
+
+/-- All runs of lines 5–8 over a list of thresholds. -/
+inductive FoldRun (x : S → ℝ) : List ℝ → (S → ℝ) → (S → ℝ) → Prop
+  | nil {v : S → ℝ} : FoldRun x [] v v
+  | cons {lam : ℝ} {l : List ℝ} {v w u : S → ℝ} :
+      M.SweepRun x lam (univ.filter fun s => M.r s = 0 ∧ v s < lam) v w →
+      FoldRun x l w u → FoldRun x (lam :: l) v u
+
+/-- `u` is a possible output of Algorithm 1 (for some resolution of the choice in line 7). -/
+def IsRunOfApplyA (x u : S → ℝ) : Prop := M.FoldRun x (M.thresholds x) (M.initV x) u
+
+/-- The deterministic `sweep` is one of the runs. -/
+theorem sweep_run (x : S → ℝ) (lam : ℝ) :
+    ∀ (T : Finset S) (v : S → ℝ), M.SweepRun x lam T v (M.sweep x lam T v) := by
   intro T
   induction T using Finset.strongInduction with
   | H T ih =>
-  intro v htrap hZ t
+  intro v
   rw [sweep]
-  split_ifs with h hc hc
-  · set s := Classical.choose h
-    obtain ⟨hsT, hesc⟩ := Classical.choose_spec h
+  split_ifs with h
+  · exact .step _ (Classical.choose_spec h).1 (Classical.choose_spec h).2
+      (ih _ (erase_ssubset (Classical.choose_spec h).1) _)
+  · exact .done h
+
+/-- Effect of any run of the while loop: exactly the states of `T` outside the largest trap
+are promoted. -/
+theorem sweepRun_eq {x : S → ℝ} {lam : ℝ} {T : Finset S} {v w : S → ℝ}
+    (h : M.SweepRun x lam T v w) : M.trapSet x lam ⊆ ↑T → ↑T ⊆ M.Z →
+      ∀ t, w t = if t ∈ T ∧ t ∉ M.trapSet x lam then lam else v t := by
+  induction h with
+  | done hno =>
+    intro htrap hZ t
+    rw [ite_eq_right]
+    rintro ⟨htT, htn⟩
+    push Not at hno
+    exact htn (M.subset_trapSet ⟨hZ, fun s hs => hno s hs⟩ htT)
+  | @step T v w s hsT hesc _ ih =>
+    intro htrap hZ t
     have hs_nt : s ∉ M.trapSet x lam := fun hs =>
       (M.trapSet_isTrap x lam).2 s hs (hesc.anti M htrap)
-    rw [ih _ (erase_ssubset hsT) _ (fun u hu => mem_erase.2
-      ⟨fun he => hs_nt (by rw [he] at hu; exact hu), htrap hu⟩) (fun u hu => hZ (mem_of_mem_erase hu)) t]
+    rw [ih (fun u hu => mem_erase.2 ⟨fun he => hs_nt (by rw [he] at hu; exact hu), htrap hu⟩)
+      (fun u hu => hZ (mem_of_mem_erase hu)) t]
     by_cases hts : t = s
     · subst hts
-      rw [if_neg (fun h' => (mem_erase.1 h'.1).1 rfl), Function.update_self]
-    · rw [if_pos ⟨mem_erase.2 ⟨hts, hc.1⟩, hc.2⟩]
-  · set s := Classical.choose h
-    obtain ⟨hsT, hesc⟩ := Classical.choose_spec h
-    rw [ih _ (erase_ssubset hsT) _ (fun u hu => mem_erase.2 ⟨fun he => ?_, htrap hu⟩)
-      (fun u hu => hZ (mem_of_mem_erase hu)) t]
-    · by_cases hts : t = s
-      · subst hts
-        exact absurd ⟨hsT, fun hs => (M.trapSet_isTrap x lam).2 _ hs (hesc.anti M htrap)⟩ hc
-      · rw [if_neg (fun h' => hc ⟨mem_of_mem_erase h'.1, h'.2⟩), Function.update_of_ne hts]
-    · subst he
-      exact (M.trapSet_isTrap x lam).2 _ hu (hesc.anti M htrap)
-  · exfalso
-    push_neg at h
-    have : M.IsTrap x lam ↑T := ⟨hZ, fun s hs => h s hs⟩
-    exact hc.2 (M.subset_trapSet this hc.1)
-  · rfl
+      rw [ite_eq_right (fun h' => (mem_erase.1 h'.1).1 rfl), Function.update_self,
+        ite_eq_left ⟨hsT, hs_nt⟩]
+    · rw [Function.update_of_ne hts]
+      simp only [mem_erase, hts, ne_eq, not_false_eq_true, true_and]
 
 /-- **Lemmas 4.3 / 4.4 (round invariant).** Before the `λ`-round every zero-reward state
 holds `𝒜(x)(s)` if that exceeds `λ` and `0` otherwise; afterwards the same holds with `≥ λ`.
 In particular the states left in `T` are exactly `𝒯_x^λ = {s ∈ Z | 𝒜(x)(s) < λ}`. -/
-theorem round_spec (x : S → ℝ) (v : S → ℝ) (lam : ℝ)
-    (hv : ∀ s ∈ M.Z, v s = if lam < M.Aop x s then M.Aop x s else 0) :
-    (∀ s ∈ M.Z, M.round x v lam s = if lam ≤ M.Aop x s then M.Aop x s else 0) ∧
-      (∀ s ∉ M.Z, M.round x v lam s = v s) := by
+theorem round_spec (x : S → ℝ) (v w : S → ℝ) (lam : ℝ)
+    (hv : ∀ s ∈ M.Z, v s = if lam < M.Aop x s then M.Aop x s else 0)
+    (hw : M.SweepRun x lam (univ.filter fun s => M.r s = 0 ∧ v s < lam) v w) :
+    (∀ s ∈ M.Z, w s = if lam ≤ M.Aop x s then M.Aop x s else 0) ∧
+      (∀ s ∉ M.Z, w s = v s) := by
   set T0 := univ.filter fun s => M.r s = 0 ∧ v s < lam
   have hT0Z : (↑T0 : Set S) ⊆ M.Z := fun s hs => (mem_filter.1 hs).2.1
   by_cases hl : 0 < lam
@@ -137,10 +156,10 @@ theorem round_spec (x : S → ℝ) (v : S → ℝ) (lam : ℝ)
       have hsZ := M.trapSet_subset_Z x lam hs
       have hlt := (M.mem_trapSet_iff hsZ hl).1 hs
       refine mem_filter.2 ⟨mem_univ _, hsZ, ?_⟩
-      rw [hv s hsZ, if_neg (not_lt.2 hlt.le)]; exact hl
-    have hsw := M.sweep_eq x lam T0 v htrap hT0Z
+      rw [hv s hsZ, ite_eq_right (not_lt.2 hlt.le)]; exact hl
+    have hsw := M.sweepRun_eq hw htrap hT0Z
     refine ⟨fun s hs => ?_, fun s hs => ?_⟩
-    · rw [round, hsw s]
+    · rw [hsw s]
       have hA := M.Aop_nonneg_of_Z x hs
       have hmemT : s ∈ T0 ↔ M.Aop x s ≤ lam := by
         rw [mem_filter, hv s hs]
@@ -149,42 +168,44 @@ theorem round_spec (x : S → ℝ) (v : S → ℝ) (lam : ℝ)
           split_ifs at h with h'
           · linarith
           · exact not_lt.1 h'
-        · intro h; refine ⟨mem_univ _, hs, ?_⟩; rw [if_neg (not_lt.2 h)]; exact hl
+        · intro h; refine ⟨mem_univ _, hs, ?_⟩; rw [ite_eq_right (not_lt.2 h)]; exact hl
       have hmemtr : s ∈ M.trapSet x lam ↔ M.Aop x s < lam := M.mem_trapSet_iff hs hl
       by_cases h1 : M.Aop x s = lam
-      · rw [if_pos ⟨hmemT.2 h1.le, fun h => (hmemtr.1 h).ne h1⟩, if_pos h1.ge, h1]
-      · rw [if_neg (fun h => h1 (le_antisymm (hmemT.1 h.1)
+      · rw [ite_eq_left ⟨hmemT.2 h1.le, fun h => (hmemtr.1 h).ne h1⟩, ite_eq_left h1.ge, h1]
+      · rw [ite_eq_right (fun h => h1 (le_antisymm (hmemT.1 h.1)
           (not_lt.1 fun h' => h.2 (hmemtr.2 h')))), hv s hs]
         split_ifs <;> first | rfl | linarith | exact absurd (le_antisymm (not_lt.1 ‹_›) ‹_›) h1
-    · rw [round, hsw s, if_neg (fun h => hs (hT0Z h.1))]
+    · rw [hsw s, ite_eq_right (fun h => hs (hT0Z h.1))]
   · have hT0 : T0 = ∅ := by
       refine eq_empty_of_forall_notMem fun s hs => ?_
       obtain ⟨-, hsZ, hlt⟩ := mem_filter.1 hs
       have := hv s hsZ
       have hA := M.Aop_nonneg_of_Z x hsZ
       split_ifs at this <;> linarith
-    have hsw : M.round x v lam = v := by
-      show M.sweep x lam T0 v = v
-      rw [hT0, sweep, dif_neg (by simp)]
+    have hsw : w = v := by
+      rw [hT0] at hw
+      cases hw with
+      | done _ => rfl
+      | step s hs _ _ => simp at hs
     rw [hsw]
     refine ⟨fun s hs => ?_, fun _ _ => rfl⟩
     have hA := M.Aop_nonneg_of_Z x hs
     rw [hv s hs]
     split_ifs <;> first | rfl | linarith
 
-/-- The fold over the remaining thresholds computes `𝒜(x)`. -/
-theorem foldl_round (x : S → ℝ) :
-    ∀ (l : List ℝ) (v : S → ℝ) (c : ℝ), l.Pairwise (· > ·) →
+/-- Every run over the remaining thresholds computes `𝒜(x)`. -/
+theorem foldRun_eq (x : S → ℝ) :
+    ∀ (l : List ℝ) (v u : S → ℝ) (c : ℝ), M.FoldRun x l v u → l.Pairwise (· > ·) →
       (∀ μ ∈ l, μ ∈ M.Qset x ∧ μ < c) → (∀ μ ∈ M.Qset x, μ < c → μ ∈ l) →
       (∀ s ∈ M.Z, v s = if c ≤ M.Aop x s then M.Aop x s else 0) →
       (∀ s ∉ M.Z, v s = M.B x s) →
-      l.foldl (M.round x) v = M.Aop x := by
+      u = M.Aop x := by
   intro l
   induction l with
   | nil =>
-    intro v c _ _ hQ hvZ hvN
+    intro v u c hrun _ _ hQ hvZ hvN
+    cases hrun
     funext s
-    simp only [List.foldl_nil]
     by_cases hs : s ∈ M.Z
     · rw [hvZ s hs]
       split_ifs with h
@@ -194,39 +215,47 @@ theorem foldl_round (x : S → ℝ) :
         · exact absurd (hQ _ hQs (not_le.1 h)) (by simp)
     · rw [hvN s hs, Aop_of_not_Z M hs]
   | cons lam l ih =>
-    intro v c hpw hl hQ hvZ hvN
-    rw [List.foldl_cons]
+    intro v u c hrun hpw hl hQ hvZ hvN
+    obtain _ | ⟨hsw, hrest⟩ := hrun
     obtain ⟨hlam_gt, hpw'⟩ := List.pairwise_cons.1 hpw
     have hlamQ := hl lam List.mem_cons_self
     have hpre : ∀ s ∈ M.Z, v s = if lam < M.Aop x s then M.Aop x s else 0 := by
       intro s hs
       rw [hvZ s hs]
       by_cases hc : c ≤ M.Aop x s
-      · rw [if_pos hc, if_pos (hlamQ.2.trans_le hc)]
-      · rw [if_neg hc]
+      · rw [ite_eq_left hc, ite_eq_left (hlamQ.2.trans_le hc)]
+      · rw [ite_eq_right hc]
         by_cases hlt : lam < M.Aop x s
         · rcases M.Aop_mem_Qset x hs with h0 | hQs
-          · rw [if_pos hlt, h0]
+          · rw [ite_eq_left hlt, h0]
           · rcases List.mem_cons.1 (hQ _ hQs (not_le.1 hc)) with he | hm
             · exact absurd he (ne_of_gt hlt)
             · exact absurd (hlam_gt _ hm) (not_lt.2 hlt.le)
-        · rw [if_neg hlt]
-    obtain ⟨hZ', hN'⟩ := M.round_spec x v lam hpre
-    refine ih _ lam hpw' (fun μ hμ => ⟨(hl μ (List.mem_cons_of_mem _ hμ)).1, hlam_gt μ hμ⟩)
+        · rw [ite_eq_right hlt]
+    obtain ⟨hZ', hN'⟩ := M.round_spec x v _ lam hpre hsw
+    refine ih _ _ lam hrest hpw' (fun μ hμ => ⟨(hl μ (List.mem_cons_of_mem _ hμ)).1, hlam_gt μ hμ⟩)
       (fun μ hμ hlt => ?_) hZ' (fun s hs => (hN' s hs).trans (hvN s hs))
     rcases List.mem_cons.1 (hQ μ hμ (hlt.trans hlamQ.2)) with he | hm
     · exact absurd he (ne_of_lt hlt)
     · exact hm
 
-/-- **Theorem 4.2.** Algorithm 1 computes the sound operator: `Apply_𝒜(x) = 𝒜(x)`. -/
-theorem applyA_eq (x : S → ℝ) : M.applyA x = M.Aop x := by
+/-- The deterministic implementation `applyA` is one of the runs. -/
+theorem foldl_run (x : S → ℝ) :
+    ∀ (l : List ℝ) (v : S → ℝ), M.FoldRun x l v (l.foldl (M.round x) v) := by
+  intro l
+  induction l with
+  | nil => intro v; exact .nil
+  | cons lam l ih => intro v; exact .cons (M.sweep_run x lam _ v) (ih _)
+
+/-- **Theorem 4.2**, for every run of Algorithm 1 (every order of promotions in line 7). -/
+theorem applyA_run_eq {x u : S → ℝ} (h : M.IsRunOfApplyA x u) : u = M.Aop x := by
   set c := (insert 0 (M.Qset x)).max' (insert_nonempty _ _) + 1
   have hc : ∀ μ ∈ M.Qset x, μ < c := fun μ hμ =>
     by linarith [(insert 0 (M.Qset x)).le_max' μ (mem_insert_of_mem hμ)]
   have hpw : (M.thresholds x).Pairwise (· > ·) := by
     rw [thresholds, List.pairwise_reverse]
     exact (sortedLT_sort _).pairwise
-  refine M.foldl_round x _ _ c hpw (fun μ hμ => ?_) (fun μ hμ _ => ?_) (fun s hs => ?_)
+  refine M.foldRun_eq x _ _ _ c h hpw (fun μ hμ => ?_) (fun μ hμ _ => ?_) (fun s hs => ?_)
     (fun s hs => ?_)
   · have : μ ∈ M.Qset x := by simpa [thresholds] using hμ
     exact ⟨this, hc μ this⟩
@@ -235,8 +264,12 @@ theorem applyA_eq (x : S → ℝ) : M.applyA x = M.Aop x := by
       rcases M.Aop_mem_Qset x hs with h0 | hQs
       · rw [h0]; linarith [(insert 0 (M.Qset x)).le_max' 0 (mem_insert_self _ _)]
       · exact hc _ hQs
-    rw [initV, if_pos (show M.r s = 0 from hs), if_neg (not_le.2 hlt)]
-  · rw [initV, if_neg (show ¬ M.r s = 0 from hs)]
+    rw [initV, ite_eq_left (show M.r s = 0 from hs), ite_eq_right (not_le.2 hlt)]
+  · rw [initV, ite_eq_right (show ¬ M.r s = 0 from hs)]
+
+/-- **Theorem 4.2.** Algorithm 1 computes the sound operator: `Apply_𝒜(x) = 𝒜(x)`. -/
+theorem applyA_eq (x : S → ℝ) : M.applyA x = M.Aop x :=
+  M.applyA_run_eq (M.foldl_run x _ _)
 
 end RMDP
 
