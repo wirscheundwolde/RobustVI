@@ -191,16 +191,42 @@ lemma innerLoop_ge (δ : ℝ) (p : ℕ) : p ≤ M.innerLoop δ p := by
   · exact (Nat.find_spec h).1
   · exact le_rfl
 
+lemma innerLoop_exists (hV : M.FiniteValue) {δ : ℝ} (hδ : 0 < δ) (p : ℕ) :
+    ∃ k, p ≤ k ∧ ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ δ := by
+  obtain ⟨N, hN⟩ := exists_close hV hδ
+  refine ⟨max p N, le_max_left _ _, fun s => ?_⟩
+  have h1 : M.B (M.Bi (max p N)) s ≤ M.V s := by
+    rw [← Function.iterate_succ_apply' M.B]; exact le_V hV _ s
+  have h2 : M.Bi N s ≤ M.Bi (max p N) s := M.B_iterate_mono (le_max_right p N) s
+  linarith [hN s]
+
 lemma innerLoop_spec (hV : M.FiniteValue) {δ : ℝ} (hδ : 0 < δ) (p : ℕ) :
     ∀ s, M.B (M.Bi (M.innerLoop δ p)) s - M.Bi (M.innerLoop δ p) s ≤ δ := by
-  have h : ∃ k, p ≤ k ∧ ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ δ := by
-    obtain ⟨N, hN⟩ := exists_close hV hδ
-    refine ⟨max p N, le_max_left _ _, fun s => ?_⟩
-    have h1 : M.B (M.Bi (max p N)) s ≤ M.V s := by
-      rw [← Function.iterate_succ_apply' M.B]; exact le_V hV _ s
-    have h2 : M.Bi N s ≤ M.Bi (max p N) s := M.B_iterate_mono (le_max_right p N) s
-    linarith [hN s]
+  have h := innerLoop_exists hV hδ p
   unfold innerLoop; rw [dite_eq_left h]; exact (Nat.find_spec h).2
+
+/-- One step of the inner while loop. -/
+lemma innerLoop_step {δ : ℝ} {p : ℕ} (h : ∃ k, p ≤ k ∧ ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ δ) :
+    ((∀ s, M.B (M.Bi p) s - M.Bi p s ≤ δ) → M.innerLoop δ p = p) ∧
+    (¬ (∀ s, M.B (M.Bi p) s - M.Bi p s ≤ δ) → M.innerLoop δ p = M.innerLoop δ (p + 1)) := by
+  constructor
+  · intro hp
+    unfold innerLoop; rw [dite_eq_left h]
+    exact le_antisymm (Nat.find_min' h ⟨le_rfl, hp⟩) (Nat.find_spec h).1
+  · intro hp
+    have h' : ∃ k, p + 1 ≤ k ∧ ∀ s, M.B (M.Bi k) s - M.Bi k s ≤ δ := by
+      obtain ⟨k, hk, hc⟩ := h
+      refine ⟨k, ?_, hc⟩
+      rcases hk.lt_or_eq with hlt | heq
+      · exact hlt
+      · exact absurd (heq ▸ hc) hp
+    unfold innerLoop; rw [dite_eq_left h, dite_eq_left h']
+    apply le_antisymm
+    · exact Nat.find_min' h ⟨(Nat.find_spec h').1.trans' (Nat.le_succ p), (Nat.find_spec h').2⟩
+    · refine Nat.find_min' h' ⟨?_, (Nat.find_spec h).2⟩
+      rcases (Nat.find_spec h).1.lt_or_eq with hlt | heq
+      · exact hlt
+      · exact absurd (heq ▸ (Nat.find_spec h).2) hp
 
 lemma mIdx_mono (ε : ℝ) : Monotone (M.mIdx ε) :=
   monotone_nat_of_le_succ fun _ => innerLoop_ge _ _

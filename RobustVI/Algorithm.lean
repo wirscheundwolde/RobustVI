@@ -247,25 +247,27 @@ theorem foldl_run (x : S → ℝ) :
   | nil => intro v; exact .nil
   | cons lam l ih => intro v; exact .cons (M.sweep_run x lam _ v) (ih _)
 
-/-- **Theorem 4.2**, for every run of Algorithm 1 (every order of promotions in line 7). -/
-theorem applyA_run_eq {x u : S → ℝ} (h : M.IsRunOfApplyA x u) : u = M.Aop x := by
+/-- Every run over any strictly decreasing enumeration of `Q_x` computes `𝒜(x)`. -/
+theorem foldRun_list_eq {x u : S → ℝ} (l : List ℝ) (hpw : l.Pairwise (· > ·))
+    (hmem : ∀ μ, μ ∈ l ↔ μ ∈ M.Qset x) (h : M.FoldRun x l (M.initV x) u) : u = M.Aop x := by
   set c := (insert 0 (M.Qset x)).max' (insert_nonempty _ _) + 1
   have hc : ∀ μ ∈ M.Qset x, μ < c := fun μ hμ =>
     by linarith [(insert 0 (M.Qset x)).le_max' μ (mem_insert_of_mem hμ)]
-  have hpw : (M.thresholds x).Pairwise (· > ·) := by
-    rw [thresholds, List.pairwise_reverse]
-    exact (sortedLT_sort _).pairwise
-  refine M.foldRun_eq x _ _ _ c h hpw (fun μ hμ => ?_) (fun μ hμ _ => ?_) (fun s hs => ?_)
-    (fun s hs => ?_)
-  · have : μ ∈ M.Qset x := by simpa [thresholds] using hμ
-    exact ⟨this, hc μ this⟩
-  · simpa [thresholds] using hμ
+  refine M.foldRun_eq x _ _ _ c h hpw (fun μ hμ => ?_) (fun μ hμ _ => (hmem μ).2 hμ)
+    (fun s hs => ?_) (fun s hs => ?_)
+  · exact ⟨(hmem μ).1 hμ, hc μ ((hmem μ).1 hμ)⟩
   · have hlt : M.Aop x s < c := by
       rcases M.Aop_mem_Qset x hs with h0 | hQs
       · rw [h0]; linarith [(insert 0 (M.Qset x)).le_max' 0 (mem_insert_self _ _)]
       · exact hc _ hQs
     rw [initV, ite_eq_left (show M.r s = 0 from hs), ite_eq_right (not_le.2 hlt)]
   · rw [initV, ite_eq_right (show ¬ M.r s = 0 from hs)]
+
+/-- **Theorem 4.2**, for every run of Algorithm 1 (every order of promotions in line 7). -/
+theorem applyA_run_eq {x u : S → ℝ} (h : M.IsRunOfApplyA x u) : u = M.Aop x := by
+  refine M.foldRun_list_eq _ ?_ (fun μ => by simp [thresholds]) h
+  rw [thresholds, List.pairwise_reverse]
+  exact (sortedLT_sort _).pairwise
 
 /-- **Theorem 4.2.** Algorithm 1 computes the sound operator: `Apply_𝒜(x) = 𝒜(x)`. -/
 theorem applyA_eq (x : S → ℝ) : M.applyA x = M.Aop x :=
