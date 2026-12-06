@@ -123,12 +123,25 @@ contain the robust values expected by Storm's `RobustMdpPrctlModelCheckerTest`:
 | brp-16-2 (614 states) | `Pmax F target` | (not tested in Storm) | [0.000001, 0.000101] | 10⁻⁴ |
 
 `Impl/Core.lean` imports no Mathlib, so the executable builds in seconds. `fuel` only bounds the
-number of iterations; `none` means it ran out. Arithmetic is exact, so denominators grow with the
-number of iterations. Times: crowds 0.5 s at ε = 10⁻² and 57 s at 10⁻³, tiny-04 5.6 s,
-brp-16-2 5 s at 10⁻² and 400 s at 10⁻⁴. Most of the time goes into the for loop of Algorithm 2:
-in a round whose lower bound is not yet within ε of `V`, it applies `𝒜` all `⌈1/ε'⌉` times
-before giving up (on crowds at 10⁻⁴: 10 000, 20 000 and 40 000 applications, then success after
-19 in the fourth round).
+number of iterations; `none` means it ran out. Arithmetic is exact.
+
+The sparse solver includes the optimizations from App. F of the paper, all verified:
+
+* **Worklist `𝒜`** (`Oracle.soundFast`). Positive thresholds are processed in decreasing order
+  (`groups`), and each sweep only re-checks pairs whose support contains a newly removed state
+  (`sweepFast`, driven by `SparseData.aff`). `Oracle.toR_soundFast` proves that the result equals
+  `𝒜` under a locality assumption (`Oracle.Local`), which `SparseData.aff_local` establishes.
+  Nonpositive thresholds are skipped; the proof appends them as empty sweeps.
+* **Stall exit** in the for loop of Algorithm 2 (`forLoop`): if `min(U, 𝒜U) = U` without
+  `𝒜U ≤ U`, the remaining iterations cannot change `U`, so the round gives up early
+  (`forQ_stuck`).
+* `SparseData.ervi` uses both; `ervi_sound_of_valid`/`ervi_terminates_of_valid` are about it.
+
+The escape test still uses Theorem 4.1 (an oracle call on the indicator vector); with sparse
+supports this is cheap. Times: tiny models ≤ 5 ms, crowds 0.5 s at ε = 10⁻² and 22 s at 10⁻³
+(before: 57 s), brp-16-2 0.6 s at 10⁻² and 0.4 s at 10⁻⁴ (before: 5 s and 400 s). On crowds the
+remaining cost is the for loop of Algorithm 2 in rounds whose lower bound is not yet within ε of
+`V`: `U` keeps decreasing there, so the loop runs all `⌈1/ε'⌉` iterations.
 
 ## Building
 

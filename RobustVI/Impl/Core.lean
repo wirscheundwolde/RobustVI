@@ -91,29 +91,99 @@ def inner (δ : Rat) : Nat → Vector Rat n → Option (Vector Rat n)
     let B := O.bellman L
     if ∀ s : Fin n, B[s] - L[s] ≤ δ then some L else inner δ k B
 
-/-- For loop of ERVI: the first candidate with `𝒜(U) ≤ U`. -/
-def forLoop : Nat → Vector Rat n → Option (Vector Rat n)
+/-- For loop of ERVI: the first candidate with `A(U) ≤ U`, where `A` computes `𝒜`. Stops early
+(with the same result, `none`) once `U` stops changing. -/
+def forLoop (A : Vector Rat n → Vector Rat n) : Nat → Vector Rat n → Option (Vector Rat n)
   | 0, _ => none
   | k + 1, U =>
-    let A := O.sound U
-    if ∀ s : Fin n, A[s] ≤ U[s] then some U
-    else forLoop k (Vector.ofFn fun s => min U[s] A[s])
+    let AU := A U
+    if ∀ s : Fin n, AU[s] ≤ U[s] then some U
+    else
+      let U' := Vector.ofFn fun s => min U[s] AU[s]
+      -- if `U` no longer changes, the remaining iterations repeat this one and fail too
+      if U' = U then none else forLoop A k U'
 
 /-- Outer loop of ERVI. -/
-def rounds (ε : Rat) (fuel : Nat) :
+def rounds (A : Vector Rat n → Vector Rat n) (ε : Rat) (fuel : Nat) :
     Nat → Nat → Vector Rat n → Option (Vector Rat n × Vector Rat n)
   | 0, _, _ => none
   | k + 1, j, L =>
     match O.inner (epsI ε j) fuel L with
     | none => none
     | some L' =>
-      match O.forLoop (-(-(1 / epsI ε j)).floor).toNat (Vector.ofFn fun s => L'[s] + ε) with
+      match forLoop A (-(-(1 / epsI ε j)).floor).toNat (Vector.ofFn fun s => L'[s] + ε) with
       | some U => some (L', U)
-      | none => rounds ε fuel k (j + 1) L'
+      | none => rounds A ε fuel k (j + 1) L'
+
+/-- ERVI with `𝒜` computed by `A`. -/
+def erviWith (A : Vector Rat n → Vector Rat n) (ε : Rat) (fuel : Nat) :
+    Option (Vector Rat n × Vector Rat n) :=
+  O.rounds A ε fuel fuel 0 (Vector.replicate n 0)
 
 /-- **Algorithm 2 (ERVI)**: bounds `L ≤ V ≤ U` with `U - L ≤ ε`, or `none` if out of fuel. -/
 def ervi (ε : Rat) (fuel : Nat) : Option (Vector Rat n × Vector Rat n) :=
-  O.rounds ε fuel fuel 0 (Vector.replicate n 0)
+  O.erviWith O.sound ε fuel
+
+/-! ### A faster `𝒜` (the optimizations of App. F of the paper)
+
+`aff[t]` lists the state-action pairs whose oracle answer may depend on the value at `t` (for
+sparse data: the pairs with `t` in their support). Instead of rescanning all states after each
+promotion, a worklist holds the pairs that may newly escape; when `s` is promoted, only
+`aff[s]` is re-queued. `T` is kept as a 0/1 vector `c` (`c[s] = 0` iff `s ∈ T`) and is only
+shrunk; thresholds `≤ 0` are skipped. -/
+
+/-- The worklist loop for one threshold, with fuel. Returns the new `c` and `v`. -/
+def sweepFast (aff : Array (List (Fin n × Fin m))) (q : Table n m) (lam : Rat) :
+    Nat → List (Fin n × Fin m) → Vector Rat n → Vector Rat n →
+      Option (Vector Rat n × Vector Rat n)
+  | 0, _, _, _ => none
+  | _ + 1, [], c, v => some (c, v)
+  | k + 1, (s, a) :: rest, c, v =>
+    if c[s] = 0 ∧ lam ≤ q[s][a] ∧ 0 < O.calq c s a then
+      let c' := c.set s.val 1 s.isLt
+      sweepFast aff q lam k
+        (((aff[s.val]?).getD []).filter (fun p => decide (c'[p.1] = 0 ∧ lam ≤ q[p.1][p.2])) ++ rest)
+        c' (v.set s.val lam s.isLt)
+    else sweepFast aff q lam k rest c v
+
+/-- Group a list sorted by decreasing key into `(key, items)` blocks. -/
+def groupDesc {α : Type} : List (Rat × α) → List (Rat × List α)
+  | [] => []
+  | (k, p) :: rest =>
+    match groupDesc rest with
+    | (k', ps) :: gs => if k = k' then (k, p :: ps) :: gs else (k, [p]) :: (k', ps) :: gs
+    | [] => [(k, [p])]
+
+/-- The pairs `(s, a)` with `r(s) = 0` and `q(s, a) > 0`, keyed by `q(s, a)`. -/
+def zpairs (q : Table n m) : List (Rat × (Fin n × Fin m)) :=
+  (List.finRange n).flatMap fun (s : Fin n) =>
+    if O.rq[s] = 0 then
+      (List.finRange m).filterMap fun (a : Fin m) =>
+        if 0 < q[s][a] then some (q[s][a], (s, a)) else none
+    else []
+
+/-- The positive thresholds in decreasing order, each with its pairs. -/
+def groups (q : Table n m) : List (Rat × List (Fin n × Fin m)) :=
+  groupDesc ((O.zpairs q).mergeSort fun p p' => decide (p'.1 ≤ p.1))
+
+/-- Run the worklist sweep for each threshold group. -/
+def sweepAll (aff : Array (List (Fin n × Fin m))) (q : Table n m) (fuel : Nat) :
+    List (Rat × List (Fin n × Fin m)) → Vector Rat n → Vector Rat n → Option (Vector Rat n)
+  | [], _, v => some v
+  | (lam, ps) :: gs, c, v =>
+    match O.sweepFast aff q lam fuel ps c v with
+    | none => none
+    | some (c', v') => sweepAll aff q fuel gs c' v'
+
+/-- **Algorithm 1 with worklists.** Falls back to `sound` if the fuel runs out (it does not:
+the fuel bounds the number of queue operations). -/
+def soundFast (aff : Array (List (Fin n × Fin m))) (x : Vector Rat n) : Vector Rat n :=
+  let q := O.table x
+  let fuel := n * m + aff.foldl (fun acc l => acc + l.length) 0 + 1
+  let c0 := Vector.ofFn fun s => if O.rq[s] = 0 then (0 : Rat) else 1
+  match O.sweepAll aff q fuel (O.groups q) c0 (O.init q) with
+  | some v => v
+  | none => O.sound x
 
 end Oracle
 
@@ -193,6 +263,17 @@ def sparseValue {n : Nat} (tr : Array (Fin n × Rat × Rat)) (x : Vector Rat n) 
 def SparseData.oracle {n m : Nat} (D : SparseData n m) : Oracle n m where
   rq := Vector.ofFn D.r
   calq x s a := sparseValue (D.supp s a) x
+
+/-- `aff[t]`: the pairs with `t` in their support. -/
+def SparseData.aff {n m : Nat} (D : SparseData n m) : Array (List (Fin n × Fin m)) :=
+  let pairs := (List.finRange n).flatMap fun s => (List.finRange m).map fun a => (s, a)
+  Array.ofFn fun t : Fin n => pairs.filter fun p => (D.supp p.1 p.2).any (·.1 == t)
+
+/-- ERVI for sparse data, with the worklist implementation of `𝒜`. -/
+def SparseData.ervi {n m : Nat} [NeZero m] (D : SparseData n m) (ε : Rat) (fuel : Nat) :
+    Option (Vector Rat n × Vector Rat n) :=
+  let aff := D.aff
+  D.oracle.erviWith (D.oracle.soundFast aff) ε fuel
 
 /-- Decidable validity check for sparse data. -/
 def SparseData.valid {n m : Nat} (D : SparseData n m) : Bool :=

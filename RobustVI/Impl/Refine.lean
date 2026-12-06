@@ -306,24 +306,43 @@ lemma inner_eq (δ : ℚ) :
     · rw [ite_eq_left h, ite_eq_left (hiff.1 h)]; rfl
     · rw [ite_eq_right h, ite_eq_right (mt hiff.2 h), inner_eq δ k, hB]
 
-lemma forLoop_eq : ∀ (k : ℕ) (U : Vector ℚ n), (O.forLoop k U).map get = O.spec.forQ k (get U)
+/-- A stuck for loop (the candidate no longer changes and the check fails) never succeeds. -/
+lemma forQ_stuck (U : Fin n → ℚ) (hA : ¬ ∀ s, O.spec.applyQ U s ≤ U s)
+    (hU : (fun s => min (U s) (O.spec.applyQ U s)) = U) : ∀ k, O.spec.forQ k U = none
+  | 0 => rfl
+  | k + 1 => by
+    simp only [RatOracle.forQ]
+    rw [ite_eq_right hA, memo_eq, hU, forQ_stuck U hA hU k]
+
+variable {A : Vector ℚ n → Vector ℚ n}
+
+lemma forLoop_eq' (hA : ∀ U, get (A U) = O.spec.applyQ (get U)) :
+    ∀ (k : ℕ) (U : Vector ℚ n), (forLoop A k U).map get = O.spec.forQ k (get U)
   | 0, U => rfl
   | k + 1, U => by
-    have hA := O.sound_eq U
-    have hiff : (∀ s : Fin n, (O.sound U)[s] ≤ U[s]) ↔ ∀ s, O.spec.applyQ (get U) s ≤ get U s := by
+    have hiff : (∀ s : Fin n, (A U)[s] ≤ U[s]) ↔ ∀ s, O.spec.applyQ (get U) s ≤ get U s := by
       simp only [← hA, get_apply]
+    have hmin : get (Vector.ofFn fun s => min U[s] (A U)[s]) =
+        fun s => min (get U s) (O.spec.applyQ (get U) s) := by
+      funext s; simp [← hA]
     simp only [forLoop, RatOracle.forQ]
-    by_cases h : ∀ s : Fin n, (O.sound U)[s] ≤ U[s]
+    by_cases h : ∀ s : Fin n, (A U)[s] ≤ U[s]
     · rw [ite_eq_left h, ite_eq_left (hiff.1 h)]; rfl
-    · rw [ite_eq_right h, ite_eq_right (mt hiff.2 h), forLoop_eq k, memo_eq, ← hA]
-      congr 1; funext s; simp
+    · rw [ite_eq_right h, ite_eq_right (mt hiff.2 h), memo_eq]
+      by_cases hs : (Vector.ofFn fun s => min U[s] (A U)[s]) = U
+      · rw [ite_eq_left hs]
+        have hU := hmin; rw [hs] at hU
+        rw [← hU]
+        exact (forQ_stuck O (get U) (mt hiff.2 h) hU.symm k).symm
+      · rw [ite_eq_right hs, forLoop_eq' hA k, hmin]
 
 lemma ceil_eq (q : ℚ) : (-(-q).floor).toNat = ⌈q⌉₊ := by
   rw [← Int.ceil_toNat, ← neg_neg ⌈q⌉, ← Int.floor_neg]
   congr 2
 
-lemma rounds_eq (ε : ℚ) (fuel : ℕ) : ∀ (k j : ℕ) (L : Vector ℚ n),
-    (O.rounds ε fuel k j L).map (Prod.map get get) = O.spec.roundsQ ε fuel k j (get L)
+lemma rounds_eq (hA : ∀ U, get (A U) = O.spec.applyQ (get U)) (ε : ℚ) (fuel : ℕ) :
+    ∀ (k j : ℕ) (L : Vector ℚ n),
+      (O.rounds A ε fuel k j L).map (Prod.map get get) = O.spec.roundsQ ε fuel k j (get L)
   | 0, j, L => rfl
   | k + 1, j, L => by
     simp only [rounds, RatOracle.roundsQ]
@@ -333,31 +352,426 @@ lemma rounds_eq (ε : ℚ) (fuel : ℕ) : ∀ (k j : ℕ) (L : Vector ℚ n),
     · rw [h] at hi; rw [← hi]; rfl
     · rw [h] at hi; rw [← hi]
       simp only [Option.map_some]
-      have hf := O.forLoop_eq (-(-(1 / RatOracle.epsQ ε j)).floor).toNat
+      have hf := O.forLoop_eq' hA (-(-(1 / RatOracle.epsQ ε j)).floor).toNat
         (Vector.ofFn fun s => L'[s] + ε)
       rw [ceil_eq] at hf
       rw [ceil_eq, memo_eq, show (fun s => get L' s + ε) = get (Vector.ofFn fun s => L'[s] + ε) by
         simp, ← hf]
-      rcases O.forLoop ⌈1 / RatOracle.epsQ ε j⌉₊ (Vector.ofFn fun s => L'[s] + ε) with _ | U
-      · simp only [Option.map_none]; exact rounds_eq ε fuel k (j + 1) L'
+      rcases forLoop A ⌈1 / RatOracle.epsQ ε j⌉₊ (Vector.ofFn fun s => L'[s] + ε) with _ | U
+      · simp only [Option.map_none]; exact rounds_eq hA ε fuel k (j + 1) L'
       · rfl
 
-lemma ervi_eq (ε : ℚ) (fuel : ℕ) :
-    (O.ervi ε fuel).map (Prod.map get get) = O.spec.erviQ ε fuel := by
-  rw [ervi, rounds_eq, RatOracle.erviQ]
+lemma erviWith_eq (hA : ∀ U, get (A U) = O.spec.applyQ (get U)) (ε : ℚ) (fuel : ℕ) :
+    (O.erviWith A ε fuel).map (Prod.map get get) = O.spec.erviQ ε fuel := by
+  rw [erviWith, rounds_eq O hA, RatOracle.erviQ]
   congr 1; funext s; simp
+
+/-- **Soundness of ERVI with any exact implementation `A` of `𝒜`.** -/
+theorem erviWith_sound {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    (hA : ∀ U, get (A U) = O.spec.applyQ (get U)) {ε : ℚ} (hε : 0 < ε)
+    {fuel : ℕ} {L U : Vector ℚ n} (h : O.erviWith A ε fuel = some (L, U)) (hV : M.FiniteValue) :
+    toR (get L) ≤ M.V ∧ M.V ≤ toR (get U) ∧ ∀ s : Fin n, U[s] - L[s] ≤ ε :=
+  RatOracle.erviQ_sound hO hε (by rw [← erviWith_eq O hA, h]; rfl) hV
+
+/-- **Termination of ERVI with any exact implementation `A` of `𝒜`.** -/
+theorem erviWith_terminates {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    (hA : ∀ U, get (A U) = O.spec.applyQ (get U)) (hV : M.FiniteValue)
+    {ε : ℚ} (hε : 0 < ε) : ∃ fuel, (O.erviWith A ε fuel).isSome := by
+  obtain ⟨fuel, h⟩ := RatOracle.erviQ_terminates hO hV hε
+  exact ⟨fuel, by rw [← erviWith_eq O hA, Option.isSome_map] at h; exact h⟩
 
 /-- **Soundness of the fast ERVI.** -/
 theorem ervi_sound {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M) {ε : ℚ} (hε : 0 < ε)
     {fuel : ℕ} {L U : Vector ℚ n} (h : O.ervi ε fuel = some (L, U)) (hV : M.FiniteValue) :
     toR (get L) ≤ M.V ∧ M.V ≤ toR (get U) ∧ ∀ s : Fin n, U[s] - L[s] ≤ ε :=
-  RatOracle.erviQ_sound hO hε (by rw [← ervi_eq, h]; rfl) hV
+  O.erviWith_sound hO O.sound_eq hε h hV
 
 /-- **Termination of the fast ERVI.** -/
 theorem ervi_terminates {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M) (hV : M.FiniteValue)
-    {ε : ℚ} (hε : 0 < ε) : ∃ fuel, (O.ervi ε fuel).isSome := by
-  obtain ⟨fuel, h⟩ := RatOracle.erviQ_terminates hO hV hε
-  exact ⟨fuel, by rw [← ervi_eq, Option.isSome_map] at h; exact h⟩
+    {ε : ℚ} (hε : 0 < ε) : ∃ fuel, (O.ervi ε fuel).isSome :=
+  O.erviWith_terminates hO O.sound_eq hV hε
+
+/-! ### The worklist implementation of `𝒜` -/
+
+/-- Locality: the oracle's answer at `(s, a)` may depend on the value at `t` only if
+`(s, a) ∈ aff[t]`. -/
+def Local (aff : Array (List (Fin n × Fin m))) : Prop :=
+  ∀ (cv cv' : Vector ℚ n) (t s : Fin n) (a : Fin m), (∀ u, u ≠ t → cv[u] = cv'[u]) →
+    (s, a) ∉ (aff[t.val]?).getD [] → O.calq cv s a = O.calq cv' s a
+
+/-- The set coded by a 0/1 vector (`cv[s] = 0` iff `s ∈ T`). -/
+def tc (cv : Vector ℚ n) : Finset (Fin n) := univ.filter fun s => cv[s] = 0
+
+/-- `cv` is a 0/1 vector. -/
+def Bin (cv : Vector ℚ n) : Prop := ∀ s : Fin n, cv[s] = 0 ∨ cv[s] = 1
+
+lemma ofFn_indicQ_tc {cv : Vector ℚ n} (hc : Bin cv) :
+    Vector.ofFn (RatOracle.indicQ (tc cv)) = cv := by
+  ext i hi
+  have := hc ⟨i, hi⟩
+  simp only [Fin.getElem_fin] at this
+  rcases this with h | h <;> simp [RatOracle.indicQ, tc, h]
+
+lemma set_get (cv : Vector ℚ n) (s t : Fin n) (y : ℚ) :
+    (cv.set s.val y s.isLt)[t] = if s = t then y else cv[t] := by
+  rw [Fin.getElem_fin, Vector.getElem_set]
+  by_cases h : s = t
+  · simp [h]
+  · simp [h, Fin.val_ne_of_ne h]
+
+lemma escapes_iff_pair {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M) (x : Vector ℚ n)
+    (lam : ℚ) {cv : Vector ℚ n} (hc : Bin cv) (s : Fin n) :
+    M.Escapes (toR (get x)) lam ↑(tc cv) s ↔ ∃ a, lam ≤ (O.table x)[s][a] ∧ 0 < O.calq cv s a := by
+  rw [← RatOracle.escB_iff hO (get x) lam (tc cv) s]
+  simp only [RatOracle.escB, decide_eq_true_eq, spec_calq, table_get]
+  simp only [spec, ofFn_indicQ_tc hc]
+
+theorem sweepFast_spec {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    {aff : Array (List (Fin n × Fin m))} (hloc : O.Local aff) (x : Vector ℚ n) (lam : ℚ) :
+    ∀ (k : ℕ) (pend : List (Fin n × Fin m)) (cv v cv' v' : Vector ℚ n),
+      O.sweepFast aff (O.table x) lam k pend cv v = some (cv', v') → Bin cv →
+      (∀ (s : Fin n) (a : Fin m), cv[s] = 0 → lam ≤ (O.table x)[s][a] → 0 < O.calq cv s a → (s, a) ∈ pend) →
+      M.SweepRun (toR (get x)) lam (tc cv) (toR (get v)) (toR (get v')) ∧ Bin cv' ∧
+      (∀ (s : Fin n) (a : Fin m), cv'[s] = 0 → lam ≤ (O.table x)[s][a] → O.calq cv' s a ≤ 0) ∧
+      (∀ s : Fin n, cv[s] ≠ 0 → cv'[s] = cv[s]) ∧
+      (∀ s : Fin n, v'[s] = if cv[s] = 0 ∧ cv'[s] ≠ 0 then lam else v[s])
+  | 0, _, _, _, _, _, h, _, _ => by simp [sweepFast] at h
+  | k + 1, [], cv, v, cv', v', h, hc, hp => by
+    simp only [sweepFast, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨.done ?_, hc, fun s a h1 h2 => not_lt.1 fun h3 => by simpa using hp s a h1 h2 h3,
+      fun _ _ => rfl, fun s => by simp⟩
+    rintro ⟨s, hs, he⟩
+    obtain ⟨a, h1, h2⟩ := (O.escapes_iff_pair hO x lam hc s).1 he
+    simpa using hp s a (by simpa [tc] using hs) h1 h2
+  | k + 1, (s, a) :: rest, cv, v, cv', v', h, hc, hp => by
+    simp only [sweepFast] at h
+    split_ifs at h with hcond
+    · obtain ⟨hcs, hq, hpos⟩ := hcond
+      have hc1 : ∀ t, (cv.set s.val 1 s.isLt)[t] = if s = t then 1 else cv[t] :=
+        fun t => set_get cv s t 1
+      have hv1 : ∀ t, (v.set s.val lam s.isLt)[t] = if s = t then lam else v[t] :=
+        fun t => set_get v s t lam
+      have hbin1 : Bin (cv.set s.val 1 s.isLt) := fun t => by
+        rw [hc1]; split_ifs
+        · exact Or.inr rfl
+        · exact hc t
+      have hp1 : ∀ p b, (cv.set s.val 1 s.isLt)[p] = 0 → lam ≤ (O.table x)[p][b] →
+          0 < O.calq (cv.set s.val 1 s.isLt) p b →
+          (p, b) ∈ ((aff[s.val]?).getD []).filter (fun p => decide
+            ((cv.set s.val 1 s.isLt)[p.1] = 0 ∧ lam ≤ (O.table x)[p.1][p.2])) ++ rest := by
+        intro p b h1 h2 h3
+        have hps : s ≠ p := by
+          rintro rfl; rw [hc1, ite_eq_left rfl] at h1; exact one_ne_zero h1
+        by_cases hm : (p, b) ∈ (aff[s.val]?).getD []
+        · exact List.mem_append_left _ (List.mem_filter.2 ⟨hm, decide_eq_true ⟨h1, h2⟩⟩)
+        · refine List.mem_append_right _ ?_
+          have heq : O.calq cv p b = O.calq (cv.set s.val 1 s.isLt) p b :=
+            hloc cv _ s p b (fun u hu => by rw [hc1, ite_eq_right (Ne.symm hu)]) hm
+          have hcp : cv[p] = 0 := by rw [hc1, ite_eq_right hps] at h1; exact h1
+          rcases List.mem_cons.1 (hp p b hcp h2 (heq ▸ h3)) with h' | h'
+          · exact absurd (congrArg Prod.fst h').symm hps
+          · exact h'
+      obtain ⟨hrun, hbin', hend, hpres, hval⟩ :=
+        sweepFast_spec hO hloc x lam k _ _ _ cv' v' h hbin1 hp1
+      refine ⟨.step s (mem_filter.2 ⟨mem_univ _, hcs⟩) ((O.escapes_iff_pair hO x lam hc s).2 ⟨a, hq, hpos⟩) ?_,
+        hbin', hend, ?_, ?_⟩
+      · have hT : (tc cv).erase s = tc (cv.set s.val 1 s.isLt) := by
+          ext t
+          simp only [tc, mem_erase, mem_filter, mem_univ, true_and, hc1]
+          by_cases h : s = t
+          · subst h; simp
+          · simp [h, Ne.symm h]
+        have hV : Function.update (toR (get v)) s (lam : ℝ) = toR (get (v.set s.val lam s.isLt)) := by
+          funext t
+          by_cases h : t = s
+          · subst h; simp [hv1]
+          · simp [Function.update_of_ne h, hv1, Ne.symm h]
+        rw [← hT, ← hV] at hrun; convert hrun using 2
+      · intro t ht
+        have hst : s ≠ t := by rintro rfl; exact ht hcs
+        rw [hpres t (by rw [hc1, ite_eq_right hst]; exact ht), hc1, ite_eq_right hst]
+      · intro t
+        rw [hval t, hv1, hc1]
+        by_cases hst : s = t
+        · subst hst
+          have : cv'[s] = 1 := by
+            rw [hpres s (by rw [hc1, ite_eq_left rfl]; exact one_ne_zero), hc1, ite_eq_left rfl]
+          simp [hcs, this]
+        · simp [hst]
+    · have hp' : ∀ p b, cv[p] = 0 → lam ≤ (O.table x)[p][b] → 0 < O.calq cv p b →
+          (p, b) ∈ rest := by
+        intro p b h1 h2 h3
+        rcases List.mem_cons.1 (hp p b h1 h2 h3) with h' | h'
+        · simp only [Prod.mk.injEq] at h'
+          obtain ⟨rfl, rfl⟩ := h'
+          exact absurd ⟨h1, h2, h3⟩ hcond
+        · exact h'
+      exact sweepFast_spec hO hloc x lam k rest cv v cv' v' h hc hp'
+
+theorem sweepAll_spec {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    {aff : Array (List (Fin n × Fin m))} (hloc : O.Local aff) (x : Vector ℚ n) (fuel : ℕ) :
+    ∀ (gs : List (ℚ × List (Fin n × Fin m))) (cv v u : Vector ℚ n) (μ : ℚ),
+      O.sweepAll aff (O.table x) fuel gs cv v = some u →
+      (gs.map Prod.fst).Pairwise (· > ·) → (∀ g ∈ gs, 0 < g.1 ∧ g.1 < μ) →
+      (∀ (s : Fin n) (a : Fin m), O.rq[s] = 0 → 0 < (O.table x)[s][a] → (O.table x)[s][a] < μ →
+        ∃ g ∈ gs, g.1 = (O.table x)[s][a] ∧ (s, a) ∈ g.2) →
+      Bin cv → (∀ s : Fin n, cv[s] = 0 → O.rq[s] = 0 ∧ v[s] = 0) →
+      (∀ s : Fin n, cv[s] ≠ 0 → O.rq[s] = 0 → μ ≤ v[s]) →
+      (∀ s : Fin n, O.rq[s] = 0 → 0 ≤ v[s]) →
+      (∀ (s : Fin n) (a : Fin m), cv[s] = 0 → μ ≤ (O.table x)[s][a] → O.calq cv s a ≤ 0) →
+      M.FoldRun (toR (get x)) (gs.map fun g => (g.1 : ℝ)) (toR (get v)) (toR (get u)) ∧
+        ∀ s : Fin n, O.rq[s] = 0 → 0 ≤ u[s]
+  | [], cv, v, u, μ, h, _, _, _, _, _, _, hZ, _ => by
+    simp only [sweepAll, Option.some.injEq] at h
+    subst h
+    exact ⟨.nil, hZ⟩
+  | (lam, ps) :: gs, cv, v, u, μ, h, hpw, hkey, hcomp, hc, hB, hC, hZ, hD => by
+    simp only [sweepAll] at h
+    rcases hs : O.sweepFast aff (O.table x) lam fuel ps cv v with _ | ⟨c1, v1⟩
+    · rw [hs] at h; simp at h
+    rw [hs] at h
+    simp only at h
+    have hlam := hkey (lam, ps) List.mem_cons_self
+    simp only [List.map_cons, List.pairwise_cons] at hpw
+    have hp : ∀ (s : Fin n) (a : Fin m), cv[s] = 0 → lam ≤ (O.table x)[s][a] → 0 < O.calq cv s a → (s, a) ∈ ps := by
+      intro s a h1 h2 h3
+      have hlt : (O.table x)[s][a] < μ := lt_of_not_ge fun h4 => absurd (hD s a h1 h4) (not_le.2 h3)
+      obtain ⟨g, hg, hg1, hg2⟩ := hcomp s a (hB s h1).1 (hlam.1.trans_le h2) hlt
+      rcases List.mem_cons.1 hg with rfl | hg
+      · exact hg2
+      · exact absurd (hg1 ▸ hpw.1 g.1 (List.mem_map_of_mem hg)) (not_lt.2 h2)
+    obtain ⟨hrun, hbin1, hend, hpres, hval⟩ := O.sweepFast_spec hO hloc x lam fuel ps cv v c1 v1 hs hc hp
+    have hc1z : ∀ s : Fin n, c1[s] = 0 → cv[s] = 0 := fun s h0 => by
+      by_contra h'; rw [hpres s h'] at h0; exact h' h0
+    obtain ⟨hfold, hu⟩ := sweepAll_spec hO hloc x fuel gs c1 v1 u lam h hpw.2
+      (fun g hg => ⟨(hkey g (List.mem_cons_of_mem _ hg)).1, hpw.1 g.1 (List.mem_map_of_mem hg)⟩)
+      (fun s a h1 h2 h3 => by
+        obtain ⟨g, hg, hg1, hg2⟩ := hcomp s a h1 h2 (h3.trans hlam.2)
+        rcases List.mem_cons.1 hg with rfl | hg
+        · exact absurd hg1 (ne_of_gt h3)
+        · exact ⟨g, hg, hg1, hg2⟩)
+      hbin1
+      (fun s h0 => by
+        have := hc1z s h0
+        refine ⟨(hB s this).1, ?_⟩
+        rw [hval s]; simp [this, h0, (hB s this).2])
+      (fun s h1 h2 => by
+        rw [hval s]
+        by_cases h0 : cv[s] = 0
+        · rw [if_pos ⟨h0, h1⟩]
+        · simp only [h0, false_and, ite_false]; exact hlam.2.le.trans (hC s h0 h2))
+      (fun s h0 => by
+        rw [hval s]; split_ifs
+        · exact hlam.1.le
+        · exact hZ s h0)
+      hend
+    refine ⟨.cons ?_ hfold, hu⟩
+    have hT : (univ.filter fun s => M.r s = 0 ∧ toR (get v) s < (lam : ℝ)) = tc cv := by
+      ext s
+      simp only [mem_filter, mem_univ, true_and, tc, toR_apply, get_apply, hO.1 s, spec_rq,
+        Rat.cast_eq_zero, Rat.cast_lt]
+      constructor
+      · rintro ⟨h1, h2⟩
+        by_contra h0
+        exact absurd (hC s h0 h1) (not_le.2 (h2.trans hlam.2))
+      · intro h0
+        exact ⟨(hB s h0).1, by rw [(hB s h0).2]; exact hlam.1⟩
+    rw [hT]; exact hrun
+
+lemma groupDesc_spec {α : Type} : ∀ (l : List (ℚ × α)), l.Pairwise (fun p p' => p'.1 ≤ p.1) →
+    ((groupDesc l).map Prod.fst).Pairwise (· > ·) ∧
+    (∀ g ∈ groupDesc l, ∃ p, (g.1, p) ∈ l) ∧
+    (∀ kp ∈ l, ∃ g ∈ groupDesc l, g.1 = kp.1 ∧ kp.2 ∈ g.2)
+  | [], _ => by simp [groupDesc]
+  | (k, p) :: rest, hl => by
+    rw [List.pairwise_cons] at hl
+    obtain ⟨h1, h2, h3⟩ := groupDesc_spec rest hl.2
+    have hle : ∀ g ∈ groupDesc rest, g.1 ≤ k := fun g hg => by
+      obtain ⟨p', hp'⟩ := h2 g hg; exact hl.1 _ hp'
+    rw [groupDesc]
+    rcases hg : groupDesc rest with _ | ⟨⟨k', ps⟩, gs⟩
+    · refine ⟨by simp, by simp, fun kp hkp => ?_⟩
+      rcases List.mem_cons.1 hkp with rfl | hkp
+      · simp
+      · obtain ⟨g, hg', -⟩ := h3 kp hkp; rw [hg] at hg'; simp at hg'
+    · simp only
+      rw [hg] at h1 h2 h3 hle
+      split_ifs with hkk
+      · subst hkk
+        refine ⟨by simpa using h1, fun g hg' => ?_, fun kp hkp => ?_⟩
+        · rcases List.mem_cons.1 hg' with rfl | hg'
+          · exact ⟨p, List.mem_cons_self⟩
+          · obtain ⟨p', hp'⟩ := h2 g (List.mem_cons_of_mem _ hg')
+            exact ⟨p', List.mem_cons_of_mem _ hp'⟩
+        · rcases List.mem_cons.1 hkp with rfl | hkp
+          · exact ⟨_, List.mem_cons_self, rfl, List.mem_cons_self⟩
+          · obtain ⟨g, hg', hg1, hg2⟩ := h3 kp hkp
+            rcases List.mem_cons.1 hg' with rfl | hg'
+            · exact ⟨_, List.mem_cons_self, hg1, List.mem_cons_of_mem _ hg2⟩
+            · exact ⟨g, List.mem_cons_of_mem _ hg', hg1, hg2⟩
+      · have hk' : k' < k := lt_of_le_of_ne (hle _ List.mem_cons_self) (Ne.symm hkk)
+        refine ⟨?_, fun g hg' => ?_, fun kp hkp => ?_⟩
+        · refine List.Pairwise.cons (fun b hb => ?_) h1
+          simp only [List.map_cons, List.mem_cons] at hb
+          rcases hb with rfl | hb
+          · exact hk'
+          · simp only [List.map_cons, List.pairwise_cons] at h1
+            exact (h1.1 b hb).trans hk'
+        · rcases List.mem_cons.1 hg' with rfl | hg'
+          · exact ⟨p, List.mem_cons_self⟩
+          · obtain ⟨p', hp'⟩ := h2 g hg'
+            exact ⟨p', List.mem_cons_of_mem _ hp'⟩
+        · rcases List.mem_cons.1 hkp with rfl | hkp
+          · exact ⟨_, List.mem_cons_self, rfl, List.mem_cons_self⟩
+          · obtain ⟨g, hg', hg1, hg2⟩ := h3 kp hkp
+            exact ⟨g, List.mem_cons_of_mem _ hg', hg1, hg2⟩
+
+omit [NeZero m] in
+lemma mem_zpairs (q : Table n m) (kp : ℚ × (Fin n × Fin m)) :
+    kp ∈ O.zpairs q ↔ O.rq[kp.2.1] = 0 ∧ 0 < q[kp.2.1][kp.2.2] ∧ kp.1 = q[kp.2.1][kp.2.2] := by
+  obtain ⟨k, s, a⟩ := kp
+  simp only [zpairs, List.mem_flatMap, List.mem_finRange, true_and]
+  constructor
+  · rintro ⟨s', hs'⟩
+    split_ifs at hs' with h0
+    · simp only [List.mem_filterMap, List.mem_finRange, true_and] at hs'
+      obtain ⟨a', ha'⟩ := hs'
+      split_ifs at ha' with hpos
+      simp only [Option.some.injEq, Prod.mk.injEq] at ha'
+      obtain ⟨rfl, rfl, rfl⟩ := ha'
+      exact ⟨h0, hpos, rfl⟩
+    · simp at hs'
+  · rintro ⟨h0, hpos, he⟩
+    refine ⟨s, ?_⟩
+    rw [ite_eq_left h0]
+    simp only [List.mem_filterMap, List.mem_finRange, true_and]
+    exact ⟨a, by rw [ite_eq_left hpos, he]⟩
+
+omit [NeZero m] in
+lemma groups_spec (q : Table n m) :
+    ((O.groups q).map Prod.fst).Pairwise (· > ·) ∧
+    (∀ g ∈ O.groups q, ∃ (s : Fin n) (a : Fin m), O.rq[s] = 0 ∧ 0 < q[s][a] ∧ g.1 = q[s][a]) ∧
+    (∀ (s : Fin n) (a : Fin m), O.rq[s] = 0 → 0 < q[s][a] → ∃ g ∈ O.groups q, g.1 = q[s][a] ∧ (s, a) ∈ g.2) := by
+  have hsort := List.pairwise_mergeSort (le := fun p p' : ℚ × (Fin n × Fin m) => decide (p'.1 ≤ p.1))
+    (fun a b cv h1 h2 => by simp only [decide_eq_true_eq] at *; exact h2.trans h1)
+    (fun a b => by simp only [Bool.or_eq_true, decide_eq_true_eq]; exact le_total _ _) (O.zpairs q)
+  have hperm := List.mergeSort_perm (O.zpairs q) (fun p p' : ℚ × (Fin n × Fin m) => decide (p'.1 ≤ p.1))
+  obtain ⟨h1, h2, h3⟩ := groupDesc_spec _ (hsort.imp fun h => by simpa using h)
+  refine ⟨h1, fun g hg => ?_, fun s a h0 hpos => ?_⟩
+  · obtain ⟨p, hp⟩ := h2 g hg
+    obtain ⟨hz, hq, he⟩ := (O.mem_zpairs q _).1 (hperm.mem_iff.1 hp)
+    exact ⟨p.1, p.2, hz, hq, he⟩
+  · obtain ⟨g, hg, hg1, hg2⟩ := h3 (q[s][a], (s, a))
+      (hperm.mem_iff.2 ((O.mem_zpairs q _).2 ⟨h0, hpos, rfl⟩))
+    exact ⟨g, hg, hg1, hg2⟩
+
+lemma foldRun_append {M : RMDP (Fin n) (Fin m)} {X : Fin n → ℝ} :
+    ∀ {l₁ l₂ : List ℝ} {v w u : Fin n → ℝ}, M.FoldRun X l₁ v w → M.FoldRun X l₂ w u →
+      M.FoldRun X (l₁ ++ l₂) v u
+  | [], _, _, _, _, h1, h2 => by cases h1; exact h2
+  | _ :: _, _, _, _, _, h1, h2 => by
+    cases h1 with
+    | cons hs hf => exact .cons hs (foldRun_append hf h2)
+
+lemma foldRun_nonpos {M : RMDP (Fin n) (Fin m)} {X w : Fin n → ℝ}
+    (hw : ∀ s : Fin n, M.r s = 0 → 0 ≤ w s) : ∀ l : List ℝ, (∀ μ ∈ l, μ ≤ 0) → M.FoldRun X l w w
+  | [], _ => .nil
+  | μ :: l, hl => by
+    refine .cons (.done ?_) (foldRun_nonpos hw l fun ν hν => hl ν (List.mem_cons_of_mem _ hν))
+    rintro ⟨s, hs, -⟩
+    obtain ⟨h1, h2⟩ := (mem_filter.1 hs).2
+    linarith [hw s h1, hl μ List.mem_cons_self]
+
+/-- **The worklist implementation computes `𝒜`.** -/
+theorem toR_soundFast {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    {aff : Array (List (Fin n × Fin m))} (hloc : O.Local aff) (x : Vector ℚ n) :
+    toR (get (O.soundFast aff x)) = M.Aop (toR (get x)) := by
+  have hslow : toR (get (O.sound x)) = M.Aop (toR (get x)) := by
+    rw [sound_eq, RatOracle.toR_applyQ hO]
+  simp only [soundFast]
+  split
+  · next u hr =>
+    set q := O.table x
+    obtain ⟨gpw, gkey, gcomp⟩ := O.groups_spec q
+    set μ0 : ℚ := 1 + ∑ s : Fin n, ∑ a : Fin m, |q[s][a]|
+    have hqμ : ∀ (s : Fin n) (a : Fin m), q[s][a] < μ0 := fun s a => by
+      have h1 : |q[s][a]| ≤ ∑ a : Fin m, |q[s][a]| :=
+        single_le_sum (f := fun a => |q[s][a]|) (fun _ _ => abs_nonneg _) (mem_univ a)
+      have h2 : ∑ a : Fin m, |q[s][a]| ≤ ∑ s : Fin n, ∑ a : Fin m, |q[s][a]| :=
+        single_le_sum (f := fun s => ∑ a : Fin m, |q[s][a]|) (fun _ _ => sum_nonneg fun _ _ => abs_nonneg _)
+          (mem_univ s)
+      linarith [le_abs_self q[s][a]]
+    have hc0 : ∀ s : Fin n, (Vector.ofFn fun s => if O.rq[s] = 0 then (0 : ℚ) else 1)[s] =
+        if O.rq[s] = 0 then 0 else 1 := fun s => by simp
+    have hv0 : ∀ s : Fin n, (O.init q)[s] = if O.rq[s] = 0 then 0 else O.rq[s] + vmax fun a => q[s][a] :=
+      fun s => by simp [init]
+    obtain ⟨hfold, hu⟩ := O.sweepAll_spec hO hloc x _ (O.groups q) _ _ u μ0 hr gpw
+      (fun g hg => by
+        obtain ⟨s, a, -, hpos, he⟩ := gkey g hg
+        exact ⟨he ▸ hpos, he ▸ hqμ s a⟩)
+      (fun s a h0 hpos _ => gcomp s a h0 hpos)
+      (fun s => by rw [hc0]; split_ifs <;> simp)
+      (fun s h => by
+        rw [hc0] at h; split_ifs at h with h0
+        · exact ⟨h0, by rw [hv0, ite_eq_left h0]⟩
+        · exact absurd h one_ne_zero)
+      (fun s h h0 => by rw [hc0, ite_eq_left h0] at h; exact absurd rfl h)
+      (fun s h0 => by rw [hv0, ite_eq_left h0])
+      (fun s a _ hle => absurd hle (not_le.2 (hqμ s a)))
+    set X := toR (get x)
+    have hinit : toR (get (O.init q)) = M.initV X := by
+      have hq : qf q = O.spec.calq (get x) := by funext s a; simp [qf, q, table]
+      rw [init_eq, hq, RatOracle.toR_initQ hO]
+    rw [hinit] at hfold
+    set L0 := (((M.Qset X).filter (· ≤ 0)).sort (· ≤ ·)).reverse
+    have hL0 : ∀ μ, μ ∈ L0 ↔ μ ∈ M.Qset X ∧ μ ≤ 0 := fun μ => by simp [L0]
+    have hfold0 : M.FoldRun X L0 (toR (get u)) (toR (get u)) :=
+      foldRun_nonpos (fun s hs => by
+        simp only [toR_apply, get_apply]
+        rw [hO.1 s, spec_rq, Rat.cast_eq_zero] at hs
+        exact_mod_cast hu s hs) L0 fun μ hμ => ((hL0 μ).1 hμ).2
+    have hqX : ∀ (s : Fin n) (a : Fin m), M.q X s a = (q[s][a] : ℝ) := fun s a => by
+      rw [← hO.2]; simp [q, table]
+    refine M.foldRun_list_eq _ ?_ (fun μ => ?_) (foldRun_append hfold hfold0)
+    · rw [List.pairwise_append]
+      refine ⟨?_, ?_, fun a ha b hb => ?_⟩
+      · rw [List.pairwise_map]
+        rw [List.pairwise_map] at gpw
+        exact gpw.imp fun h => by exact_mod_cast h
+      · rw [List.pairwise_reverse]
+        exact (sortedLT_sort _).pairwise
+      · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 ha
+        obtain ⟨s, a', -, hpos, he⟩ := gkey g hg
+        have : (0 : ℝ) < g.1 := by rw [he]; exact_mod_cast hpos
+        linarith [((hL0 b).1 hb).2]
+    · rw [List.mem_append, hL0]
+      simp only [RMDP.Qset, mem_image, mem_filter, mem_univ, true_and, Prod.exists]
+      constructor
+      · rintro (h | ⟨h, -⟩)
+        · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
+          obtain ⟨s, a, h0, -, he⟩ := gkey g hg
+          refine ⟨s, a, ?_, by rw [hqX, he]⟩
+          rw [hO.1 s, spec_rq, h0, Rat.cast_zero]
+        · exact h
+      · rintro ⟨s, a, h0, rfl⟩
+        by_cases hpos : 0 < M.q X s a
+        · left
+          have h0' : O.rq[s] = 0 := by rw [hO.1 s, spec_rq] at h0; exact_mod_cast h0
+          rw [hqX] at hpos ⊢
+          obtain ⟨g, hg, hg1, -⟩ := gcomp s a h0' (by exact_mod_cast hpos)
+          exact List.mem_map.2 ⟨g, hg, by rw [hg1]⟩
+        · exact Or.inr ⟨⟨s, a, h0, rfl⟩, not_lt.1 hpos⟩
+  · exact hslow
+
+lemma soundFast_eq {M : RMDP (Fin n) (Fin m)} (hO : O.spec.Correct M)
+    {aff : Array (List (Fin n × Fin m))} (hloc : O.Local aff) (x : Vector ℚ n) :
+    get (O.soundFast aff x) = O.spec.applyQ (get x) := by
+  have h := (O.toR_soundFast hO hloc x).trans (RatOracle.toR_applyQ hO (get x)).symm
+  funext s
+  have := congrFun h s
+  simp only [toR_apply] at this
+  exact_mod_cast this
 
 end Oracle
 
@@ -639,19 +1053,35 @@ theorem correct [NeZero m] (hv : D.valid = true) :
 
 variable [NeZero m]
 
-/-- **Soundness of the fast ERVI on checked sparse data.** -/
+omit [NeZero m] in
+/-- The oracle answer at `(s, a)` depends only on the support of `(s, a)`. -/
+lemma aff_local : D.oracle.Local D.aff := by
+  intro cv cv' t s a hc hm
+  have hy : ∀ e ∈ D.supp s a, cv[e.1] = cv'[e.1] := by
+    intro e he
+    refine hc _ fun het => hm ?_
+    simp only [SparseData.aff, Array.getElem?_ofFn, t.isLt, dite_true, Option.getD_some,
+      List.mem_filter, List.mem_flatMap, List.mem_finRange, List.mem_map, true_and,
+      Array.any_eq_true, beq_iff_eq]
+    exact ⟨⟨s, a, rfl⟩, Array.mem_iff_getElem.1 he |>.imp fun i ⟨hi, h⟩ => ⟨hi, by rw [h, het]⟩⟩
+  have : (Vector.ofFn fun i : Fin (D.supp s a).size => cv[(D.supp s a)[i].1]) =
+      Vector.ofFn fun i : Fin (D.supp s a).size => cv'[(D.supp s a)[i].1] := by
+    congr 1; funext i; exact hy _ (Array.getElem_mem _)
+  simp only [SparseData.oracle, sparseValue, this]
+
+/-- **Soundness of the fast ERVI on checked sparse data** (worklist `𝒜`, stall exit). -/
 theorem ervi_sound_of_valid (hv : D.valid = true) {ε : ℚ} (hε : 0 < ε) {fuel : ℕ}
-    {L U : Vector ℚ n} (hrun : D.oracle.ervi ε fuel = some (L, U))
+    {L U : Vector ℚ n} (hrun : D.ervi ε fuel = some (L, U))
     (hV : (D.toExec.toRMDP (valid_spec hv)).FiniteValue) :
     toR (get L) ≤ (D.toExec.toRMDP (valid_spec hv)).V ∧
       (D.toExec.toRMDP (valid_spec hv)).V ≤ toR (get U) ∧ ∀ s : Fin n, U[s] - L[s] ≤ ε :=
-  D.oracle.ervi_sound (correct hv) hε hrun hV
+  D.oracle.erviWith_sound (correct hv) (D.oracle.soundFast_eq (correct hv) D.aff_local) hε hrun hV
 
 /-- **Termination of the fast ERVI on checked sparse data.** -/
 theorem ervi_terminates_of_valid (hv : D.valid = true)
     (hV : (D.toExec.toRMDP (valid_spec hv)).FiniteValue) {ε : ℚ} (hε : 0 < ε) :
-    ∃ fuel, (D.oracle.ervi ε fuel).isSome :=
-  D.oracle.ervi_terminates (correct hv) hV hε
+    ∃ fuel, (D.ervi ε fuel).isSome :=
+  D.oracle.erviWith_terminates (correct hv) (D.oracle.soundFast_eq (correct hv) D.aff_local) hV hε
 
 end SparseData
 

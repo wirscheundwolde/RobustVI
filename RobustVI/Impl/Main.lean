@@ -81,7 +81,7 @@ def runFile (path : String) (obj : Drn.Objective) (ε : Rat) : IO Unit := do
   let M ← IO.ofExcept ((Drn.encode sts obj).mapError IO.userError)
   IO.println s!"{path}: {M.n} states, {M.k + 1} actions, valid = {M.data.valid}"
   let t0 ← IO.monoMsNow
-  match M.data.oracle.ervi ε 100000 with
+  match M.data.ervi ε 100000 with
   | none => IO.println "out of fuel"
   | some (L, U) =>
     let t1 ← IO.monoMsNow
