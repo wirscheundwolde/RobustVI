@@ -102,8 +102,10 @@ lake build ervi && .lake/build/bin/ervi
 
 `ervi FILE.drn (reach|reward) LABEL [1/ε]` reads an interval MDP in Storm's DRN format
 (`Impl/Drn.lean`) and computes the robust `Pmax=? [F LABEL]` (`reach`) or `Rmax=? [F LABEL]`
-(`reward`, state rewards only); the player maximizes and nature minimizes. It checks the data with
-`IntervalData.valid`, after which `IntervalData.ervi_sound_of_valid` applies. The parser and the
+(`reward`, state rewards only); the player maximizes and nature minimizes. Models are stored
+sparsely (`SparseData`: successor lists with bounds), and the oracle works on the support only;
+`SparseData.correct` proves it exact. The data is checked with `SparseData.valid`, after which
+`SparseData.ervi_sound_of_valid` applies. The parser and the
 objective encodings are not verified.
 
 On Storm's test models (`resources/examples/testfiles/imdp`), the bounds at the initial state
@@ -117,13 +119,16 @@ contain the robust values expected by Storm's `RobustMdpPrctlModelCheckerTest`:
 | tiny-09, tiny-11 | `Rmax F target` | 1.25 | [1.24992, 1.25002] | 10⁻⁴ |
 | tiny-14 | `Rmax F target` | 2.25 | [2.24992, 2.25002] | 10⁻⁴ |
 | crowds-quotient-3-5 | `Pmax F observe0Greater1` | 0.1383409 | [0.13066, 0.14066] | 10⁻² |
+| crowds-quotient-3-5 | `Pmax F observe0Greater1` | 0.1383409 | [0.13751, 0.13851] | 10⁻³ |
+| brp-16-2 (614 states) | `Pmax F target` | (not tested in Storm) | [0.000001, 0.000101] | 10⁻⁴ |
 
 `Impl/Core.lean` imports no Mathlib, so the executable builds in seconds. `fuel` only bounds the
 number of iterations; `none` means it ran out. Arithmetic is exact, so denominators grow with the
-number of iterations, which limits the size of models that run quickly: crowds (34 states) takes
-19 s at ε = 10⁻² and over 5 minutes at 10⁻⁴; tiny-04 takes 21 s. The oracles also work on
-dense vectors, so each Bellman step costs `O(n³ m)`, which rules out models such as brp-16-2
-(613 states).
+number of iterations. Times: crowds 0.5 s at ε = 10⁻² and 57 s at 10⁻³, tiny-04 5.6 s,
+brp-16-2 5 s at 10⁻² and 400 s at 10⁻⁴. Most of the time goes into the for loop of Algorithm 2:
+in a round whose lower bound is not yet within ε of `V`, it applies `𝒜` all `⌈1/ε'⌉` times
+before giving up (on crowds at 10⁻⁴: 10 000, 20 000 and 40 000 applications, then success after
+19 in the fourth round).
 
 ## Building
 

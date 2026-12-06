@@ -148,7 +148,7 @@ lemma sweep_eq (lam : ℚ) :
     have hp : ∀ s, p s = true ↔ s ∈ (tset T).filter fun s => O.spec.escB (qf q) lam (tset T) s :=
       fun s => by simp [p, tset, esc_eq]
     rcases hf : (List.finRange n).find? p with _ | s
-    · simp only [p] at hf; simp only
+    · simp only [p] at hf; simp only [hf]
       rw [RatOracle.sweepQ, dite_eq_right]
       rintro ⟨s, hs⟩
       exact List.find?_eq_none.1 hf s (List.mem_finRange s) ((hp s).2 hs)
@@ -167,7 +167,7 @@ lemma sweep_eq (lam : ℚ) :
         · rcases List.mem_cons.1 h with h | h
           · exact absurd h (ne_of_lt hlt)
           · exact absurd (List.pairwise_cons.1 hpw.2.1).1 (fun h' => absurd (h' t h) (not_lt.2 hlt.le))
-      simp only [p] at hf; simp only
+      simp only [p] at hf; simp only [hf]
       rw [RatOracle.sweepQ, dite_eq_left hne, hmin]
       have hT : tset (T.set s false) = (tset T).erase s := by
         ext t
@@ -524,5 +524,135 @@ theorem ervi_terminates (hV : (D.toExec.toRMDP h).FiniteValue) {ε : ℚ} (hε :
   D.oracle.ervi_terminates (D.oracle_spec ▸ Exec.L1Data.correct h) hV hε
 
 end L1Data
+
+/-! ### Sparse interval data -/
+
+/-- `∑_t ∑_i [σ i = t] f i = ∑_i f i`. -/
+lemma sum_fiber {k : ℕ} {R : Type*} [AddCommMonoid R] (σ : Fin k → Fin n) (f : Fin k → R) :
+    ∑ t, ∑ i, (if σ i = t then f i else 0) = ∑ i, f i := by
+  rw [Finset.sum_comm]; simp
+
+namespace SparseData
+
+variable (D : SparseData n m)
+
+/-- Lower bound of `δ(t)`: the sum of the lower bounds listed for `t`. -/
+def lo (s : Fin n) (a : Fin m) (t : Fin n) : ℚ :=
+  ∑ i : Fin (D.supp s a).size, if (D.supp s a)[i].1 = t then (D.supp s a)[i].2.1 else 0
+
+/-- Upper bound of `δ(t)`. -/
+def hi (s : Fin n) (a : Fin m) (t : Fin n) : ℚ :=
+  ∑ i : Fin (D.supp s a).size, if (D.supp s a)[i].1 = t then (D.supp s a)[i].2.2 else 0
+
+/-- The verified-model view of sparse data. -/
+def toExec : Exec.IntervalData n m := ⟨D.r, D.lo, D.hi⟩
+
+variable {D}
+
+/-- The runtime validity check implies validity. -/
+theorem valid_spec (hv : D.valid = true) : D.toExec.Valid := by
+  simp only [SparseData.valid, vsum_eq, decide_eq_true_eq] at hv
+  refine ⟨hv.1, fun s a => ⟨fun t => ⟨?_, ?_⟩, ?_, ?_⟩⟩
+  · simp only [toExec, lo]
+    exact sum_nonneg fun i _ => by split_ifs; exacts [((hv.2 s a).1 i).1, le_rfl]
+  · simp only [toExec, lo, hi]
+    exact sum_le_sum fun i _ => by split_ifs; exacts [((hv.2 s a).1 i).2, le_rfl]
+  · simp only [toExec, lo]; rw [sum_fiber]; exact (hv.2 s a).2.1
+  · simp only [toExec, hi]; rw [sum_fiber]; exact (hv.2 s a).2.2
+
+/-- **The sparse interval oracle is correct.** -/
+theorem correct [NeZero m] (hv : D.valid = true) :
+    D.oracle.spec.Correct (D.toExec.toRMDP (valid_spec hv)) := by
+  have hv' := hv
+  simp only [SparseData.valid, vsum_eq, decide_eq_true_eq] at hv'
+  refine ⟨fun s => by simp [Oracle.spec, SparseData.oracle, Exec.IntervalData.toRMDP, toExec],
+    fun x s a => ?_⟩
+  set tr := D.supp s a
+  set k := tr.size
+  set lk : Fin k → ℚ := fun i => tr[i].2.1
+  set uk : Fin k → ℚ := fun i => tr[i].2.2
+  set yk : Fin k → ℚ := fun i => x tr[i].1
+  set σ : Fin k → Fin n := fun i => tr[i].1
+  have hlu : ∀ i, lk i ≤ uk i := fun i => ((hv'.2 s a).1 i).2
+  have hk : 0 < k := pos_of_sum (hv'.2 s a).2.2
+  obtain ⟨hb, hsum, -, h1, h2⟩ := boxFill_spec lk uk 1 yk hk hlu (hv'.2 s a).2.1 (hv'.2 s a).2.2
+  set b := Exec.boxFill lk uk 1 yk
+  set θ := Exec.theta lk uk 1 yk
+  -- the oracle value
+  have hval : D.oracle.spec.calq x s a = ∑ i, b i * yk i := by
+    have hbe := boxFill_eq lk uk yk 1
+    have hy : (Vector.ofFn fun i : Fin k => (Vector.ofFn x)[tr[i].1]) = Vector.ofFn yk := by
+      ext i hi; simp [yk]
+    simp only [Oracle.spec, SparseData.oracle, sparseValue, vsum_eq]
+    rw [hy]
+    refine sum_congr rfl fun i _ => ?_
+    rw [show (Impl.boxFill (Vector.ofFn fun i : Fin tr.size => tr[i].2.1)
+      (Vector.ofFn fun i : Fin tr.size => tr[i].2.2) 1 (Vector.ofFn yk))[i] = b i from
+      congrFun hbe i]
+    simp [yk]
+  -- the optimal distribution, extended by zero outside the support
+  set δ0 : Fin n → ℝ := fun t => ∑ i, if σ i = t then (b i : ℝ) else 0
+  have hcast : ∀ (f : Fin k → ℚ) (t : Fin n),
+      ((∑ i, if σ i = t then f i else 0 : ℚ) : ℝ) = ∑ i, if σ i = t then (f i : ℝ) else 0 :=
+    fun f t => by rw [Rat.cast_sum]; exact sum_congr rfl fun i _ => by split_ifs <;> simp
+  have hlo : ∀ t, (D.toExec.lo s a t : ℝ) = ∑ i, if σ i = t then (lk i : ℝ) else 0 :=
+    fun t => hcast lk t
+  have hhi : ∀ t, (D.toExec.hi s a t : ℝ) = ∑ i, if σ i = t then (uk i : ℝ) else 0 :=
+    fun t => hcast uk t
+  have hsum0 : ∑ t, δ0 t = 1 := by
+    simp only [δ0]; rw [sum_fiber]; exact_mod_cast hsum
+  have hmem : δ0 ∈ (D.toExec.toRMDP (valid_spec hv)).P s a := by
+    refine ⟨⟨fun t => sum_nonneg fun i _ => ?_, hsum0⟩, fun t => ⟨?_, ?_⟩⟩
+    · split_ifs
+      · exact_mod_cast ((hv'.2 s a).1 i).1.trans (hb i).1
+      · exact le_rfl
+    · rw [hlo]; exact sum_le_sum fun i _ => by
+        split_ifs
+        · exact_mod_cast (hb i).1
+        · exact le_rfl
+    · rw [hhi]; exact sum_le_sum fun i _ => by
+        split_ifs
+        · exact_mod_cast (hb i).2
+        · exact le_rfl
+  rw [q_eq_of_min _ _ s a δ0 hmem fun δ hδ => ?_]
+  · rw [hval, ex]
+    simp only [δ0, toR_apply, sum_mul]
+    rw [Finset.sum_comm]
+    push_cast
+    refine sum_congr rfl fun i _ => ?_
+    rw [Finset.sum_eq_single (σ i) (fun t _ ht => by simp [Ne.symm ht]) (by simp)]
+    simp [yk, σ]
+  · refine box_opt (fun t => (D.toExec.lo s a t : ℝ)) (fun t => (D.toExec.hi s a t : ℝ)) δ0 δ
+      (toR x) (θ : ℝ) (fun t ht => ?_) (fun t ht => ?_) hδ.2 (by rw [hsum0, hδ.1.2])
+    · rw [hhi]; refine sum_congr rfl fun i _ => ?_
+      split_ifs with h
+      · have : yk i < θ := by
+          simp only [toR_apply] at ht; simp only [yk, σ] at h ⊢; rw [h]; exact_mod_cast ht
+        rw [h1 i this]
+      · rfl
+    · rw [hlo]; refine sum_congr rfl fun i _ => ?_
+      split_ifs with h
+      · have : θ < yk i := by
+          simp only [toR_apply] at ht; simp only [yk, σ] at h ⊢; rw [h]; exact_mod_cast ht
+        rw [h2 i this]
+      · rfl
+
+variable [NeZero m]
+
+/-- **Soundness of the fast ERVI on checked sparse data.** -/
+theorem ervi_sound_of_valid (hv : D.valid = true) {ε : ℚ} (hε : 0 < ε) {fuel : ℕ}
+    {L U : Vector ℚ n} (hrun : D.oracle.ervi ε fuel = some (L, U))
+    (hV : (D.toExec.toRMDP (valid_spec hv)).FiniteValue) :
+    toR (get L) ≤ (D.toExec.toRMDP (valid_spec hv)).V ∧
+      (D.toExec.toRMDP (valid_spec hv)).V ≤ toR (get U) ∧ ∀ s : Fin n, U[s] - L[s] ≤ ε :=
+  D.oracle.ervi_sound (correct hv) hε hrun hV
+
+/-- **Termination of the fast ERVI on checked sparse data.** -/
+theorem ervi_terminates_of_valid (hv : D.valid = true)
+    (hV : (D.toExec.toRMDP (valid_spec hv)).FiniteValue) {ε : ℚ} (hε : 0 < ε) :
+    ∃ fuel, (D.oracle.ervi ε fuel).isSome :=
+  D.oracle.ervi_terminates (correct hv) hV hε
+
+end SparseData
 
 end RobustVI.Impl

@@ -9,7 +9,7 @@ labels, and transitions `t : [lo, hi]` with decimal bounds. Decimals are read ex
 rationals.
 
 The parser and the encodings of objectives below are not verified. What is verified is ERVI on the
-resulting `IntervalData`: if `IntervalData.valid` holds, `IntervalData.ervi_sound_of_valid`
+resulting `SparseData`: if `SparseData.valid` holds, `SparseData.ervi_sound_of_valid`
 applies.
 
 Objectives (player maximizes, nature minimizes):
@@ -119,7 +119,7 @@ structure Model where
   /-- Number of actions minus one. -/
   k : Nat
   /-- The interval data. -/
-  data : IntervalData n (k + 1)
+  data : SparseData n (k + 1)
   /-- The initial state. -/
   init : Fin n
 
@@ -130,21 +130,18 @@ inductive Objective
   /-- `Rmax=? [F label]` with state rewards. -/
   | reward (label : String)
 
-/-- Build dense interval data. `trans s a` lists `(target, lo, hi)`; missing actions repeat action 0. -/
+/-- Build sparse interval data. `trans s a` lists `(target, lo, hi)`; missing actions repeat
+action 0. -/
 def build (n : Nat) (rew : Array Rat) (trans : Array (Array (Array (Nat × Rat × Rat)))) :
-    Except String ((k : Nat) × IntervalData n (k + 1)) := do
+    Except String ((k : Nat) × SparseData n (k + 1)) := do
   let k := (trans.foldl (fun acc a => max acc a.size) 1) - 1
-  let dense (sel : Rat × Rat → Rat) : Array (Array (Array Rat)) :=
-    trans.map fun acts => (Array.range (k + 1)).map fun a =>
-      let tr := acts[a]?.getD (acts[0]?.getD #[])
-      tr.foldl (fun row (t, lo, hi) => if t < n then row.modify t (· + sel (lo, hi)) else row)
-        (Array.replicate n 0)
-  let lo := dense (·.1)
-  let hi := dense (·.2)
   if trans.size ≠ n || rew.size ≠ n then throw "internal size mismatch"
+  let sup : Array (Array (Array (Fin n × Rat × Rat))) := trans.map fun acts =>
+    (Array.range (k + 1)).map fun a =>
+      (acts[a]?.getD (acts[0]?.getD #[])).filterMap fun (t, lo, hi) =>
+        if h : t < n then some (⟨t, h⟩, lo, hi) else none
   return ⟨k, { r := fun s => rew[s.val]!
-               lo := fun s a t => (lo[s.val]!)[a.val]![t.val]!
-               hi := fun s a t => (hi[s.val]!)[a.val]![t.val]! }⟩
+               supp := fun s a => (sup[s.val]!)[a.val]! }⟩
 
 /-- Encode the objective. -/
 def encode (sts : Array St) (obj : Objective) : Except String Model := do

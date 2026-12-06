@@ -52,7 +52,8 @@ def esc (q : Table n m) (lam : Rat) (c : Vector Rat n) (s : Fin n) : Bool :=
 def sweep (q : Table n m) (lam : Rat) : Nat → Vector Bool n → Vector Rat n → Vector Rat n
   | 0, _, v => v
   | k + 1, T, v =>
-    match (List.finRange n).find? (fun s => T[s] && O.esc q lam (indic T) s) with
+    let c := indic T
+    match (List.finRange n).find? (fun s => T[s] && O.esc q lam c s) with
     | none => v
     | some s => sweep q lam k (T.set s false) (v.set s lam)
 
@@ -171,6 +172,34 @@ def IntervalData.oracle {n m : Nat} (D : IntervalData n m) : Oracle n m where
 def IntervalData.valid {n m : Nat} (D : IntervalData n m) : Bool :=
   decide ((∀ s, 0 ≤ D.r s) ∧ ∀ s a, (∀ t, 0 ≤ D.lo s a t ∧ D.lo s a t ≤ D.hi s a t) ∧
     vsum n (D.lo s a) ≤ 1 ∧ 1 ≤ vsum n (D.hi s a))
+
+/-- Sparse interval uncertainty: for each state and action, a list of successors `(t, lo, hi)`.
+States not listed get probability 0. Repeated successors are added up. -/
+structure SparseData (n m : Nat) where
+  /-- Rewards. -/
+  r : Fin n → Rat
+  /-- Successors with bounds. -/
+  supp : Fin n → Fin m → Array (Fin n × Rat × Rat)
+
+/-- `min_{δ} ∑_t δ(t) x(t)` over the interval set given by the successor list `tr`. -/
+def sparseValue {n : Nat} (tr : Array (Fin n × Rat × Rat)) (x : Vector Rat n) : Rat :=
+  let l := Vector.ofFn fun i : Fin tr.size => tr[i].2.1
+  let u := Vector.ofFn fun i : Fin tr.size => tr[i].2.2
+  let y := Vector.ofFn fun i : Fin tr.size => x[tr[i].1]
+  let b := boxFill l u 1 y
+  vsum tr.size fun i => b[i] * y[i]
+
+/-- The sparse interval oracle. -/
+def SparseData.oracle {n m : Nat} (D : SparseData n m) : Oracle n m where
+  rq := Vector.ofFn D.r
+  calq x s a := sparseValue (D.supp s a) x
+
+/-- Decidable validity check for sparse data. -/
+def SparseData.valid {n m : Nat} (D : SparseData n m) : Bool :=
+  decide ((∀ s, 0 ≤ D.r s) ∧ ∀ s a,
+    (∀ i : Fin (D.supp s a).size, 0 ≤ (D.supp s a)[i].2.1 ∧ (D.supp s a)[i].2.1 ≤ (D.supp s a)[i].2.2) ∧
+    vsum (D.supp s a).size (fun i => (D.supp s a)[i].2.1) ≤ 1 ∧
+      1 ≤ vsum (D.supp s a).size (fun i => (D.supp s a)[i].2.2))
 
 /-- `L∞` uncertainty: `𝒫(s, α) = {δ ∈ Δ(S) | ‖δ - μ‖∞ ≤ ρ}`. -/
 structure LinfData (n m : Nat) where
