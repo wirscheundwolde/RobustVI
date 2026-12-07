@@ -9,3 +9,6 @@ import RobustVI.Exec.Instances
 import RobustVI.Impl.Core
 import RobustVI.Impl.Refine
 import RobustVI.Impl.Drn
+import RobustVI.Finite
+import RobustVI.Impl.FinCore
+import RobustVI.Impl.FinRefine

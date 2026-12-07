@@ -264,10 +264,11 @@ def SparseData.oracle {n m : Nat} (D : SparseData n m) : Oracle n m where
   rq := Vector.ofFn D.r
   calq x s a := sparseValue (D.supp s a) x
 
-/-- `aff[t]`: the pairs with `t` in their support. -/
+/-- `aff[t]`: the pairs with `t` in their support (one pass over all supports). -/
 def SparseData.aff {n m : Nat} (D : SparseData n m) : Array (List (Fin n × Fin m)) :=
-  let pairs := (List.finRange n).flatMap fun s => (List.finRange m).map fun a => (s, a)
-  Array.ofFn fun t : Fin n => pairs.filter fun p => (D.supp p.1 p.2).any (·.1 == t)
+  (List.finRange n).foldl (fun acc s => (List.finRange m).foldl (fun acc a =>
+    (D.supp s a).foldl (fun acc e => acc.modify e.1.val ((s, a) :: ·)) acc) acc)
+    (Array.replicate n [])
 
 /-- ERVI for sparse data, with the worklist implementation of `𝒜`. -/
 def SparseData.ervi {n m : Nat} [NeZero m] (D : SparseData n m) (ε : Rat) (fuel : Nat) :

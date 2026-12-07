@@ -1054,16 +1054,84 @@ theorem correct [NeZero m] (hv : D.valid = true) :
 variable [NeZero m]
 
 omit [NeZero m] in
+/-- `b` extends `a`: same size, and every list only grows. -/
+private def Ext (a b : Array (List (Fin n × Fin m))) : Prop :=
+  b.size = a.size ∧ ∀ (t : ℕ) p, p ∈ (a[t]?).getD [] → p ∈ (b[t]?).getD []
+
+omit [NeZero m] in
+private lemma ext_trans {a b c : Array (List (Fin n × Fin m))} (h1 : Ext a b) (h2 : Ext b c) :
+    Ext a c := ⟨h2.1.trans h1.1, fun t p h => h2.2 t p (h1.2 t p h)⟩
+
+omit [NeZero m] in
+private lemma ext_modify (a : Array (List (Fin n × Fin m))) (i : ℕ) (q : Fin n × Fin m) :
+    Ext a (a.modify i (q :: ·)) := by
+  refine ⟨Array.size_modify .., fun t p h => ?_⟩
+  rw [Array.getElem?_modify]
+  by_cases hit : i = t
+  · subst hit
+    rw [if_pos rfl]
+    cases h' : a[i]? with
+    | none => rw [h'] at h; simp at h
+    | some l => rw [h'] at h; simp at h ⊢; exact Or.inr h
+  · rw [if_neg hit]; exact h
+
+omit [NeZero m] in
+private lemma ext_foldl {α : Type} (g : Array (List (Fin n × Fin m)) → α → Array (List (Fin n × Fin m)))
+    (hg : ∀ acc x, Ext acc (g acc x)) : ∀ (l : List α) acc, Ext acc (l.foldl g acc)
+  | [], _ => ⟨rfl, fun _ _ h => h⟩
+  | x :: l, acc => ext_trans (hg acc x) (ext_foldl g hg l _)
+
+omit [NeZero m] in
+private lemma foldl_get {α : Type}
+    (g : Array (List (Fin n × Fin m)) → α → Array (List (Fin n × Fin m)))
+    (hg : ∀ acc x, Ext acc (g acc x)) (P : Array (List (Fin n × Fin m)) → Prop)
+    (hP : ∀ a b, Ext a b → P a → P b) (x0 : α)
+    (hx0 : ∀ acc, acc.size = n → P (g acc x0)) :
+    ∀ (l : List α) acc, x0 ∈ l → acc.size = n → P (l.foldl g acc)
+  | [], _, h, _ => absurd h List.not_mem_nil
+  | x :: l, acc, h, hs => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact hP _ _ (ext_foldl g hg l _) (hx0 acc hs)
+    · exact foldl_get g hg P hP x0 hx0 l _ h ((hg acc x).1.trans hs)
+
+omit [NeZero m] in
+/-- Every support entry is indexed by `aff`. -/
+lemma mem_aff {s : Fin n} {a : Fin m} {e : Fin n × ℚ × ℚ} (he : e ∈ D.supp s a) :
+    (s, a) ∈ (D.aff[e.1.val]?).getD [] := by
+  set P : Array (List (Fin n × Fin m)) → Prop := fun acc => (s, a) ∈ (acc[e.1.val]?).getD []
+  have hP : ∀ x y, Ext x y → P x → P y := fun x y h hx => h.2 _ _ hx
+  have h3 : ∀ (s' : Fin n) (a' : Fin m) (acc : Array (List (Fin n × Fin m)))
+      (x : Fin n × ℚ × ℚ), Ext acc (acc.modify x.1.val ((s', a') :: ·)) :=
+    fun s' a' acc x => ext_modify acc x.1.val (s', a')
+  have h2 : ∀ s', ∀ acc (x : Fin m), Ext acc ((D.supp s' x).foldl
+      (fun acc e => acc.modify e.1.val ((s', x) :: ·)) acc) := fun s' acc x => by
+    rw [← Array.foldl_toList]
+    exact ext_foldl (fun acc (e : Fin n × ℚ × ℚ) => acc.modify e.1.val ((s', x) :: ·))
+      (fun acc e => h3 s' x acc e) _ acc
+  have h1 : ∀ acc (x : Fin n), Ext acc ((List.finRange m).foldl (fun acc a =>
+      (D.supp x a).foldl (fun acc e => acc.modify e.1.val ((x, a) :: ·)) acc) acc) :=
+    fun acc x => ext_foldl _ (h2 x) _ acc
+  refine foldl_get _ h1 P hP s (fun acc hs => ?_) _ _ (List.mem_finRange s) (by simp)
+  refine foldl_get _ (h2 s) P hP a (fun acc hs' => ?_) _ _ (List.mem_finRange a) hs
+  have hmem : e ∈ (D.supp s a).toList := by simpa using he
+  have := foldl_get (fun acc (e : Fin n × ℚ × ℚ) => acc.modify e.1.val ((s, a) :: ·))
+    (fun acc e => h3 s a acc e) P hP e (fun acc hs'' => by
+    simp only [P]
+    rw [Array.getElem?_modify, if_pos rfl]
+    have : e.1.val < acc.size := by rw [hs'']; exact e.1.isLt
+    rw [Array.getElem?_eq_getElem this]
+    simp) (D.supp s a).toList acc hmem hs'
+  simpa [Array.foldl_toList] using this
+
+omit [NeZero m] in
 /-- The oracle answer at `(s, a)` depends only on the support of `(s, a)`. -/
 lemma aff_local : D.oracle.Local D.aff := by
   intro cv cv' t s a hc hm
   have hy : ∀ e ∈ D.supp s a, cv[e.1] = cv'[e.1] := by
     intro e he
     refine hc _ fun het => hm ?_
-    simp only [SparseData.aff, Array.getElem?_ofFn, t.isLt, dite_true, Option.getD_some,
-      List.mem_filter, List.mem_flatMap, List.mem_finRange, List.mem_map, true_and,
-      Array.any_eq_true, beq_iff_eq]
-    exact ⟨⟨s, a, rfl⟩, Array.mem_iff_getElem.1 he |>.imp fun i ⟨hi, h⟩ => ⟨hi, by rw [h, het]⟩⟩
+    rw [← het]
+    exact D.mem_aff he
   have : (Vector.ofFn fun i : Fin (D.supp s a).size => cv[(D.supp s a)[i].1]) =
       Vector.ofFn fun i : Fin (D.supp s a).size => cv'[(D.supp s a)[i].1] := by
     congr 1; funext i; exact hy _ (Array.getElem_mem _)

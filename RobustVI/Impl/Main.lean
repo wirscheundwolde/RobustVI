@@ -1,4 +1,5 @@
 import RobustVI.Impl.Drn
+import RobustVI.Impl.FinCore
 
 /-!
 # Examples (`lake exe ervi`)
@@ -80,6 +81,16 @@ def runFile (path : String) (obj : Drn.Objective) (ε : Rat) : IO Unit := do
   let sts ← IO.ofExcept ((Drn.parse content).mapError IO.userError)
   let M ← IO.ofExcept ((Drn.encode sts obj).mapError IO.userError)
   IO.println s!"{path}: {M.n} states, {M.k + 1} actions, valid = {M.data.valid}"
+  (← IO.getStdout).flush
+  let tf ← IO.monoMsNow
+  let aff := M.data.aff
+  let fin := M.data.oracle.finCheck aff
+  let tf' ← IO.monoMsNow
+  IO.println s!"  value finite: {fin}  ({tf' - tf} ms, verified check incl. index)"
+  (← IO.getStdout).flush
+  if fin != some true then
+    IO.println "  the value is infinite; ERVI is not run"
+    return
   let t0 ← IO.monoMsNow
   match M.data.ervi ε 100000 with
   | none => IO.println "out of fuel"

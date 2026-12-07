@@ -143,6 +143,37 @@ supports this is cheap. Times: tiny models ≤ 5 ms, crowds 0.5 s at ε = 10⁻�
 remaining cost is the for loop of Algorithm 2 in rounds whose lower bound is not yet within ε of
 `V`: `U` keeps decreasing there, so the loop runs all `⌈1/ε'⌉` iterations.
 
+### Deciding whether the value is finite
+
+ERVI assumes a finite value (`FiniteValue`: the Bellman iterates from `0` are bounded) and
+otherwise does not terminate. `Oracle.finCheck` decides this before ERVI runs. It works for any
+uncertainty set, using only oracle calls on 0/1 vectors. The executable runs it first and skips
+ERVI when the value is infinite.
+
+* **Theory** (`Finite.lean`). There are two certificates:
+  * `FinCert stage`: every state-action pair either has a zero-reward distribution that stays
+    at stages ≤ its own, or one that reaches a lower stage. `finiteValue_of_finCert` builds an
+    explicit `x ≥ 0` with `ℬ x ≤ x`.
+  * `InfCert G lev`: on a nonempty `G` the player has actions whose distributions all stay in
+    `G` and, level by level, reach positive reward. `not_finiteValue_of_infCert` shows that
+    the iterates grow without bound.
+* **Algorithm** (`Impl/FinCore.lean`), a Büchi-style nested fixpoint:
+  * An action is safe for a candidate set `C` iff `1 ≤ q_{1_C}(s, α)`.
+  * A worklist attractor (hitting via Theorem 4.1, re-queuing through `aff`) collects the states
+    that reach positive reward in `C` using safe actions.
+  * Unattracted states are removed, and the removals are propagated by a second worklist (states
+    left without a safe action).
+  * This repeats until `C` is stable. The removal order and the attractor ranks are the
+    certificates.
+* **Proof** (`Impl/FinRefine.lean`). `Oracle.finCheck_spec`: for a correct, local oracle,
+  `finCheck` returns `some b` with `b = true ↔ FiniteValue`; it never returns `none`.
+  `SparseData.finCheck_spec` and `ervi_terminates_of_finCheck` specialize this to checked
+  DRN models.
+
+Timings: ≤ 7 ms on all Storm models above. On a generated 20 000-state model it takes 0.6 s
+(finite) or 0.4 s (infinite). `SparseData.aff` is now built in one pass over the supports;
+before, this step took 11 s at that size. The fuel of ERVI itself is unchanged.
+
 ## Building
 
 ```
